@@ -1,0 +1,385 @@
+import { useState, type FormEvent } from "react";
+import { CheckCircle2, Phone, Truck, CreditCard, Home as HomeIcon, FileText, Plus, Trash2, Save } from "lucide-react";
+import { AdminHeader } from "../../components/admin/AdminHeader";
+import { ImageUpload } from "../../components/admin/ImageUpload";
+import { Button } from "../../components/ui/Button";
+import { Field, TextArea } from "../../components/ui/Field";
+import { useStore } from "../../context/StoreContext";
+import type { GovernorateDelivery } from "../../types";
+
+type Tab = "contact" | "delivery" | "payment" | "homepage" | "policies";
+
+const tabs: { id: Tab; label: string; icon: typeof Phone }[] = [
+  { id: "contact", label: "Contact", icon: Phone },
+  { id: "delivery", label: "Delivery", icon: Truck },
+  { id: "payment", label: "Payment", icon: CreditCard },
+  { id: "homepage", label: "Homepage", icon: HomeIcon },
+  { id: "policies", label: "Policies", icon: FileText },
+];
+
+function SavedToast({ visible }: { visible: boolean }) {
+  if (!visible) return null;
+  return (
+    <span className="flex items-center gap-1.5 text-sm font-semibold text-[#2E7D57]">
+      <CheckCircle2 size={16} /> Saved
+    </span>
+  );
+}
+
+export function AdminSettings() {
+  const { settings, updateSettings } = useStore();
+  const [tab, setTab] = useState<Tab>("contact");
+  const [saved, setSaved] = useState(false);
+
+  // Contact
+  const [contact, setContact] = useState(settings.contact);
+  // Delivery
+  const [delivery, setDelivery] = useState(settings.delivery);
+  const [newGov, setNewGov] = useState({ name: "", cost: 65 });
+  // Payment
+  const [payment, setPayment] = useState(settings.payment);
+  // Homepage
+  const [homepage, setHomepage] = useState(settings.homepage);
+  // Policies
+  const [policies, setPolicies] = useState(settings.policies);
+
+  const flashSaved = () => {
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
+  const saveContact = (event: FormEvent) => {
+    event.preventDefault();
+    updateSettings({ contact });
+    flashSaved();
+  };
+
+  const saveDelivery = (event: FormEvent) => {
+    event.preventDefault();
+    updateSettings({ delivery });
+    flashSaved();
+  };
+
+  const addGovernorate = () => {
+    if (!newGov.name.trim()) return;
+    const gov: GovernorateDelivery = { id: `gov-${Date.now()}`, name: newGov.name.trim(), cost: newGov.cost };
+    setDelivery((current) => ({ ...current, governorates: [...current.governorates, gov] }));
+    setNewGov({ name: "", cost: 65 });
+  };
+
+  const updateGovernorate = (id: string, patch: Partial<GovernorateDelivery>) => {
+    setDelivery((current) => ({
+      ...current,
+      governorates: current.governorates.map((gov) => (gov.id === id ? { ...gov, ...patch } : gov)),
+    }));
+  };
+
+  const removeGovernorate = (id: string) => {
+    setDelivery((current) => ({
+      ...current,
+      governorates: current.governorates.filter((gov) => gov.id !== id),
+    }));
+  };
+
+  const savePayment = () => {
+    updateSettings({ payment });
+    flashSaved();
+  };
+
+  const saveHomepage = (event: FormEvent) => {
+    event.preventDefault();
+    updateSettings({ homepage });
+    flashSaved();
+  };
+
+  const savePolicies = (event: FormEvent) => {
+    event.preventDefault();
+    updateSettings({ policies });
+    flashSaved();
+  };
+
+  return (
+    <>
+      <AdminHeader title="Settings" copy="Manage your store's contact details, delivery, payments, homepage, and policies in one place." />
+
+      <div className="no-scrollbar flex gap-2 overflow-x-auto pb-2">
+        {tabs.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`flex shrink-0 items-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition active:scale-95 ${
+                tab === item.id
+                  ? "bg-[#C9184A] text-white shadow-md shadow-[#C9184A]/25"
+                  : "border border-border bg-white text-foreground/65 hover:border-[#C9184A]/35 hover:text-[#C9184A]"
+              }`}
+            >
+              <Icon size={15} /> {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-6 max-w-3xl">
+        {/* CONTACT */}
+        {tab === "contact" && (
+          <form onSubmit={saveContact} className="grid gap-4 rounded-lg border border-border bg-white p-5 shadow-sm sm:p-6">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-foreground">Contact details</h2>
+              <p className="mt-1 text-sm text-foreground/60">Shown to customers on the contact page and footer.</p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Phone Number" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} />
+              <Field label="WhatsApp" value={contact.whatsapp} onChange={(e) => setContact({ ...contact, whatsapp: e.target.value })} />
+              <Field label="Instagram" placeholder="@lesouvenir" value={contact.instagram} onChange={(e) => setContact({ ...contact, instagram: e.target.value })} />
+              <Field label="Facebook" placeholder="lesouvenir" value={contact.facebook} onChange={(e) => setContact({ ...contact, facebook: e.target.value })} />
+              <Field label="TikTok" placeholder="@lesouvenir" value={contact.tiktok} onChange={(e) => setContact({ ...contact, tiktok: e.target.value })} />
+            </div>
+            <div className="flex items-center justify-end gap-3 border-t border-border pt-4">
+              <SavedToast visible={saved} />
+              <Button type="submit"><Save size={15} /> Save Contact</Button>
+            </div>
+          </form>
+        )}
+
+        {/* DELIVERY */}
+        {tab === "delivery" && (
+          <form onSubmit={saveDelivery} className="grid gap-4 rounded-lg border border-border bg-white p-5 shadow-sm sm:p-6">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-foreground">Delivery</h2>
+              <p className="mt-1 text-sm text-foreground/60">Set base shipping and manage per-governorate costs.</p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field
+                label="Shipping Cost"
+                type="number"
+                min={0}
+                step={0.01}
+                value={delivery.defaultShippingCost}
+                onChange={(e) => setDelivery({ ...delivery, defaultShippingCost: Number(e.target.value) })}
+              />
+              <Field
+                label="Free Shipping Above (optional)"
+                type="number"
+                min={0}
+                step={0.01}
+                placeholder="e.g. 500"
+                value={delivery.freeShippingAbove ?? ""}
+                onChange={(e) =>
+                  setDelivery({ ...delivery, freeShippingAbove: e.target.value ? Number(e.target.value) : undefined })
+                }
+              />
+            </div>
+
+            <div className="grid gap-2">
+              <p className="text-sm font-semibold text-foreground">Governorates</p>
+              {delivery.governorates.length === 0 ? (
+                <p className="rounded-md border border-dashed border-border bg-[#FFF8F5] p-4 text-sm text-foreground/55">
+                  No governorates yet — add your first one below.
+                </p>
+              ) : (
+                <div className="overflow-hidden rounded-lg border border-border">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-[#FFF0EC] text-xs uppercase tracking-[0.16em] text-foreground/55">
+                      <tr>
+                        <th className="p-3">Governorate</th>
+                        <th className="p-3">Shipping Cost</th>
+                        <th className="p-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {delivery.governorates.map((gov) => (
+                        <tr key={gov.id}>
+                          <td className="p-3">
+                            <input
+                              value={gov.name}
+                              onChange={(e) => updateGovernorate(gov.id, { name: e.target.value })}
+                              className="h-10 w-full rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-[#C9184A]"
+                            />
+                          </td>
+                          <td className="p-3">
+                            <input
+                              type="number"
+                              min={0}
+                              value={gov.cost}
+                              onChange={(e) => updateGovernorate(gov.id, { cost: Number(e.target.value) })}
+                              className="h-10 w-28 rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-[#C9184A]"
+                            />
+                          </td>
+                          <td className="p-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => removeGovernorate(gov.id)}
+                              className="grid h-9 w-9 place-items-center rounded-lg text-foreground/60 transition hover:bg-red-50 hover:text-[#A43A3A] active:scale-90"
+                              aria-label={`Delete ${gov.name}`}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed border-border bg-[#FFF8F5] p-3">
+                <div className="min-w-[200px] flex-1">
+                  <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-foreground/60">Add Governorate</label>
+                  <input
+                    value={newGov.name}
+                    onChange={(e) => setNewGov({ ...newGov, name: e.target.value })}
+                    placeholder="e.g. Cairo / القاهرة"
+                    className="h-10 w-full rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-[#C9184A]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-foreground/60">Cost</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newGov.cost}
+                    onChange={(e) => setNewGov({ ...newGov, cost: Number(e.target.value) })}
+                    className="h-10 w-28 rounded-md border border-border bg-white px-3 text-sm outline-none focus:border-[#C9184A]"
+                  />
+                </div>
+                <Button type="button" variant="outline" size="sm" onClick={addGovernorate} className="min-h-10">
+                  <Plus size={15} /> Add
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-border pt-4">
+              <SavedToast visible={saved} />
+              <Button type="submit"><Save size={15} /> Save Delivery</Button>
+            </div>
+          </form>
+        )}
+
+        {/* PAYMENT */}
+        {tab === "payment" && (
+          <div className="grid gap-4 rounded-lg border border-border bg-white p-5 shadow-sm sm:p-6">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-foreground">Payment methods</h2>
+              <p className="mt-1 text-sm text-foreground/60">Toggle which payment options customers see at checkout.</p>
+            </div>
+            <div className="grid gap-3">
+              {(
+                [
+                  { id: "visa" as const, title: "Visa / Credit Card", copy: "Secure online card payments" },
+                  { id: "instapay" as const, title: "InstaPay", copy: "Fast Egyptian instant bank transfer" },
+                  { id: "vodafone" as const, title: "Vodafone Cash", copy: "Pay by mobile wallet via Vodafone Cash" },
+                ]
+              ).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setPayment({ ...payment, [option.id]: !payment[option.id] })}
+                  className={`flex items-center justify-between rounded-lg border p-4 text-left transition active:scale-[0.99] ${
+                    payment[option.id] ? "border-[#C9184A]/40 bg-[#FFF0EC]/60" : "border-border bg-white"
+                  }`}
+                >
+                  <div>
+                    <p className="font-bold text-foreground">{option.title}</p>
+                    <p className="text-xs text-foreground/55">{option.copy}</p>
+                  </div>
+                  <span
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                      payment[option.id] ? "bg-[#2E7D57]" : "bg-[#E5DED9]"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
+                        payment[option.id] ? "left-[22px]" : "left-0.5"
+                      }`}
+                    />
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-end gap-3 border-t border-border pt-4">
+              <SavedToast visible={saved} />
+              <Button type="button" onClick={savePayment}><Save size={15} /> Save Payment</Button>
+            </div>
+          </div>
+        )}
+
+        {/* HOMEPAGE */}
+        {tab === "homepage" && (
+          <form onSubmit={saveHomepage} className="grid gap-4 rounded-lg border border-border bg-white p-5 shadow-sm sm:p-6">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-foreground">Homepage hero content</h2>
+              <p className="mt-1 text-sm leading-6 text-foreground/60">
+                Edit the hero headline and description. The hero image always stays the Le Souvenir logo and cannot be
+                changed.
+              </p>
+            </div>
+            <div className="grid gap-4">
+              <Field
+                label="Hero Title"
+                placeholder="e.g. Scent the Moment"
+                value={homepage.heading}
+                onChange={(e) => setHomepage({ ...homepage, heading: e.target.value })}
+              />
+              <TextArea
+                label="Hero Description"
+                rows={3}
+                placeholder="A short sentence under the headline..."
+                value={homepage.description}
+                onChange={(e) => setHomepage({ ...homepage, description: e.target.value })}
+              />
+              <div>
+                <ImageUpload
+                  label="Banner Image (optional, below the hero)"
+                  value={homepage.bannerImage}
+                  onChange={(dataUrl) => setHomepage({ ...homepage, bannerImage: dataUrl })}
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-3 border-t border-border pt-4">
+              <SavedToast visible={saved} />
+              <Button type="submit"><Save size={15} /> Save Homepage</Button>
+            </div>
+          </form>
+        )}
+
+        {/* POLICIES */}
+        {tab === "policies" && (
+          <form onSubmit={savePolicies} className="grid gap-4 rounded-lg border border-border bg-white p-5 shadow-sm sm:p-6">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-foreground">Policies</h2>
+              <p className="mt-1 text-sm text-foreground/60">Editable pages shown to customers at the bottom of the website.</p>
+            </div>
+            {(
+              [
+                { id: "privacy" as const, label: "Privacy Policy" },
+                { id: "refund" as const, label: "Refund Policy" },
+                { id: "shipping" as const, label: "Shipping Policy" },
+                { id: "terms" as const, label: "Terms & Conditions" },
+              ]
+            ).map((policy) => (
+              <div key={policy.id} className="grid gap-2">
+                <TextArea
+                  label={policy.label}
+                  rows={5}
+                  value={policies[policy.id]}
+                  onChange={(e) => setPolicies({ ...policies, [policy.id]: e.target.value })}
+                />
+              </div>
+            ))}
+            <div className="flex items-center justify-end gap-3 border-t border-border pt-4">
+              <SavedToast visible={saved} />
+              <Button type="submit"><Save size={15} /> Save Policies</Button>
+            </div>
+          </form>
+        )}
+
+        <p className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-foreground/45">
+          <CheckCircle2 size={13} className="text-[#2F6F73]" /> Changes are saved to this store instantly.
+        </p>
+      </div>
+    </>
+  );
+}

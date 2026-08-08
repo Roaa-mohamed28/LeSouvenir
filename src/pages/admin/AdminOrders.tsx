@@ -1,0 +1,290 @@
+import { useMemo, useState } from "react";
+import { ArrowLeft, Camera, Eye, Printer, ReceiptText, X } from "lucide-react";
+import { AdminHeader } from "../../components/admin/AdminHeader";
+import { AdminModal } from "../../components/admin/AdminModal";
+import { AdminSearch } from "../../components/admin/AdminSearch";
+import { AdminTable, AdminTd, AdminTh, AdminTHead } from "../../components/admin/AdminTable";
+import { OrderStatusBadge, orderStatuses } from "../../components/admin/StatusBadge";
+import { Invoice } from "../../components/admin/Invoice";
+import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
+import { useStore } from "../../context/StoreContext";
+import type { Order } from "../../types";
+import { formatCurrency, formatDate, paymentMethodLabel } from "../../utils/format";
+
+export function AdminOrders() {
+  const { orders, updateOrderStatus } = useStore();
+  const [query, setQuery] = useState("");
+  const [viewingId, setViewingId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"details" | "invoice">("details");
+  const [screenshotPreview, setScreenshotPreview] = useState<string | null>(null);
+  // Derive the viewing order from live state so status changes stay in sync.
+  const viewing = orders.find((order) => order.id === viewingId) ?? null;
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return orders;
+    return orders.filter((order) =>
+      [order.id, order.customer, order.email ?? "", order.city ?? "", order.governorate ?? ""].some((field) =>
+        field.toLowerCase().includes(q),
+      ),
+    );
+  }, [orders, query]);
+
+  const openDetails = (order: Order) => {
+    setViewingId(order.id);
+    setViewMode("details");
+  };
+
+  return (
+    <>
+      <AdminHeader title="Orders" copy="Track every order from pending to delivered, update statuses, and print invoices." />
+      <div className="mb-5">
+        <AdminSearch value={query} onChange={setQuery} placeholder="Search by order ID or customer..." />
+      </div>
+
+      <AdminTable minWidth={980}>
+        <AdminTHead>
+          <AdminTh>Order ID</AdminTh>
+          <AdminTh>Customer</AdminTh>
+          <AdminTh>Date</AdminTh>
+          <AdminTh>Order Details</AdminTh>
+          <AdminTh>Total</AdminTh>
+          <AdminTh>Payment</AdminTh>
+          <AdminTh>Status</AdminTh>
+          <AdminTh className="text-right">Actions</AdminTh>
+        </AdminTHead>
+        <tbody className="divide-y divide-border">
+          {filtered.map((order) => (
+            <tr key={order.id} className="transition hover:bg-[#FFF8F5]/60">
+              <AdminTd className="font-bold text-foreground">{order.id}</AdminTd>
+              <AdminTd className="font-semibold">
+                {order.customer}
+                <p className="text-xs font-normal text-foreground/50">{order.phone || ""}</p>
+              </AdminTd>
+              <AdminTd className="text-foreground/70">{formatDate(order.date)}</AdminTd>
+              <AdminTd className="max-w-[260px]">
+                {(order.orderedItems ?? []).slice(0, 3).map((item, index) => (
+                  <p key={index} className="truncate text-xs">
+                    <span className="font-semibold text-foreground">{item.productName}</span>
+                    {item.selectedScent && (
+                      <span className="ml-1 text-[#C9184A]">· {item.selectedScent}</span>
+                    )}
+                    <span className="text-foreground/45"> ×{item.quantity}</span>
+                  </p>
+                ))}
+                {(order.orderedItems ?? []).length > 3 && (
+                  <p className="text-xs text-foreground/45">+{(order.orderedItems ?? []).length - 3} more</p>
+                )}
+              </AdminTd>
+              <AdminTd className="font-bold text-[#C9184A]">{formatCurrency(order.total)}</AdminTd>
+              <AdminTd className="text-foreground/70">
+                <span className="flex items-center gap-1.5">
+                  {paymentMethodLabel(order.paymentMethod)}
+                  {order.paymentScreenshot && (
+                    <span
+                      title="Payment screenshot attached"
+                      className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#FFF0EC] text-[#C9184A]"
+                    >
+                      <Camera size={11} />
+                    </span>
+                  )}
+                </span>
+              </AdminTd>
+              <AdminTd>
+                <select
+                  value={order.status}
+                  onChange={(event) => updateOrderStatus(order.id, event.target.value as Order["status"])}
+                  className="h-9 rounded-lg border border-border bg-white px-2 text-xs font-semibold text-foreground outline-none transition focus:border-[#C9184A]"
+                >
+                  {orderStatuses.map((status) => (
+                    <option key={status}>{status}</option>
+                  ))}
+                </select>
+              </AdminTd>
+              <AdminTd>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openDetails(order)}
+                    className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-white text-foreground/65 transition hover:border-[#C9184A]/40 hover:bg-[#FFF0EC] hover:text-[#C9184A] active:scale-90"
+                    aria-label={`View ${order.id}`}
+                  >
+                    <Eye size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewingId(order.id);
+                      setViewMode("invoice");
+                    }}
+                    className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-white text-foreground/65 transition hover:border-[#C9184A]/40 hover:bg-[#FFF0EC] hover:text-[#C9184A] active:scale-90"
+                    aria-label={`Print invoice for ${order.id}`}
+                  >
+                    <Printer size={15} />
+                  </button>
+                </div>
+              </AdminTd>
+            </tr>
+          ))}
+          {filtered.length === 0 && (
+            <tr>
+              <AdminTd colSpan={8} className="py-12 text-center text-foreground/50">No orders match your search.</AdminTd>
+            </tr>
+          )}
+        </tbody>
+      </AdminTable>
+
+      {/* Order details / invoice modal */}
+      <AdminModal
+        open={Boolean(viewing)}
+        onClose={() => setViewingId(null)}
+        title={viewMode === "details" ? `Order ${viewing?.id}` : `Invoice ${viewing?.id}`}
+        subtitle={
+          viewMode === "details"
+            ? "Full customer, address, and product details"
+            : "Print or save as PDF"
+        }
+        wide
+      >
+        {viewing && viewMode === "details" && (
+          <div className="grid gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-[#FFF8F5] p-4">
+              <div className="flex items-center gap-3">
+                <ReceiptText size={20} className="text-[#C9184A]" />
+                <div>
+                  <p className="font-bold text-foreground">Status</p>
+                  <OrderStatusBadge status={viewing.status} />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  Change status
+                  <select
+                    value={viewing.status}
+                    onChange={(event) => updateOrderStatus(viewing.id, event.target.value as Order["status"])}
+                    className="h-10 rounded-lg border border-border bg-white px-3 text-xs font-semibold outline-none focus:border-[#C9184A]"
+                  >
+                    {orderStatuses.map((status) => (
+                      <option key={status}>{status}</option>
+                    ))}
+                  </select>
+                </label>
+                <Button size="sm" variant="outline" onClick={() => setViewMode("invoice")}>
+                  <Printer size={14} /> Print Invoice
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div className="rounded-lg border border-border p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#C9184A]">Customer</p>
+                <p className="mt-2 font-display text-lg font-bold text-foreground">{viewing.customer}</p>
+                <div className="mt-2 grid gap-1.5 text-sm text-foreground/70">
+                  <p><span className="font-semibold text-foreground/85">Phone:</span> {viewing.phone || "—"}</p>
+                  <p><span className="font-semibold text-foreground/85">Second phone:</span> {viewing.secondaryPhone || "—"}</p>
+                </div>
+              </div>
+              <div className="rounded-lg border border-border p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#C9184A]">Delivery Address</p>
+                <div className="mt-2 grid gap-1.5 text-sm text-foreground/70">
+                  <p><span className="font-semibold text-foreground/85">Governorate:</span> {viewing.governorate || "—"}</p>
+                  <p><span className="font-semibold text-foreground/85">City:</span> {viewing.city || "—"}</p>
+                  <p><span className="font-semibold text-foreground/85">Neighborhood:</span> {viewing.district || "—"}</p>
+                  <p><span className="font-semibold text-foreground/85">Street:</span> {viewing.streetAddress || "—"}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border p-4">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#C9184A]">Products & Selected Scents</p>
+              <div className="mt-3 grid gap-2">
+                {(viewing.orderedItems ?? []).map((item, index) => (
+                  <div key={index} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#FFF8F5] px-3 py-2.5 text-sm">
+                    <div>
+                      <span className="font-bold text-foreground">{item.productName}</span>
+                      {item.selectedScent && (
+                        <Badge tone="rose" >{item.selectedScent}</Badge>
+                      )}
+                      <span className="text-foreground/50"> ×{item.quantity}</span>
+                    </div>
+                    <span className="font-semibold">{formatCurrency(item.unitPrice * item.quantity)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border p-4">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#C9184A]">Payment</p>
+              <div className="mt-3 grid gap-1.5 text-sm text-foreground/75">
+                <div className="flex justify-between"><span>Payment Method</span><span className="font-semibold">{paymentMethodLabel(viewing.paymentMethod)}</span></div>
+                {viewing.paymentScreenshot && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-[#FFF8F5] p-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#2E7D57]">
+                      <Camera size={14} /> Payment screenshot attached
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setScreenshotPreview(viewing.paymentScreenshot ?? null)}
+                      className="flex items-center gap-1.5 rounded-md border border-border bg-white px-3 py-1.5 text-xs font-bold text-foreground/70 transition hover:border-[#C9184A]/40 hover:text-[#C9184A] active:scale-95"
+                    >
+                      <Eye size={13} /> View screenshot
+                    </button>
+                  </div>
+                )}
+                <div className="flex justify-between"><span>Order Date</span><span className="font-semibold">{formatDate(viewing.date)}</span></div>
+                {viewing.notes && (
+                  <div className="rounded-md bg-[#FFF8F5] p-3 text-sm text-foreground/70">
+                    <span className="font-semibold text-foreground/85">Delivery note:</span> {viewing.notes}
+                  </div>
+                )}
+                {viewing.discount ? (
+                  <div className="flex justify-between text-[#2E7D57]"><span>Discount</span><span className="font-semibold">-{formatCurrency(viewing.discount)}</span></div>
+                ) : null}
+                <div className="flex justify-between border-t border-border pt-2 font-display text-lg font-bold text-foreground">
+                  <span>Total</span><span className="text-[#C9184A]">{formatCurrency(viewing.total)}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {viewing && viewMode === "invoice" && (
+          <div className="grid gap-4">
+            <div className="invoice-print-hide flex flex-wrap items-center justify-between gap-3">
+              <Button variant="outline" size="sm" onClick={() => setViewMode("details")}>
+                <ArrowLeft size={14} /> Back to details
+              </Button>
+              <Button size="sm" onClick={() => window.print()}>
+                <Printer size={14} /> Print / Save as PDF
+              </Button>
+            </div>
+            <Invoice order={viewing} />
+          </div>
+        )}
+      </AdminModal>
+
+      {/* Payment screenshot lightbox */}
+      {screenshotPreview && (
+        <div
+          className="fixed inset-0 z-[70] grid place-items-center bg-[#1A0A0E]/80 p-4 backdrop-blur-sm"
+          onClick={() => setScreenshotPreview(null)}
+        >
+          <button
+            type="button"
+            aria-label="Close screenshot"
+            className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 active:scale-90"
+          >
+            <X size={20} />
+          </button>
+          <img
+            src={screenshotPreview}
+            alt="Customer payment screenshot"
+            className="max-h-[88vh] max-w-full rounded-lg bg-white object-contain shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
+      )}
+    </>
+  );
+}

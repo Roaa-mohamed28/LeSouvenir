@@ -1,0 +1,85 @@
+import { useRef } from "react";
+import { ImagePlus, X } from "lucide-react";
+
+export function MultiImageUpload({
+  images,
+  onChange,
+  label = "Product Images",
+}: {
+  images: string[];
+  onChange: (images: string[]) => void;
+  label?: string;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const accepted = Array.from(files).filter((file) => file.type.startsWith("image/"));
+    if (accepted.length === 0) return;
+    const dataUrls = await Promise.all(
+      accepted.map(
+        (file) =>
+          new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ""));
+            reader.readAsDataURL(file);
+          }),
+      ),
+    );
+    onChange([...images, ...dataUrls]);
+  };
+
+  const removeAt = (index: number) => {
+    onChange(images.filter((_, i) => i !== index));
+  };
+
+  return (
+    <div className="grid gap-2">
+      <span className="text-sm font-semibold text-foreground">{label}</span>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(event) => handleFiles(event.target.files)}
+      />
+      <div className="flex flex-wrap gap-3">
+        {images.map((src, index) => (
+          <div
+            key={`${index}-${src.slice(0, 24)}`}
+            className="group relative aspect-[4/5] w-24 overflow-hidden rounded-lg border border-border bg-[#FFF0EC]"
+          >
+            <img src={src} alt={`Product image ${index + 1}`} className="h-full w-full object-cover" />
+            {index === 0 && (
+              <span className="absolute bottom-1 left-1 rounded bg-[#1A0A0E]/70 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                Main
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => removeAt(index)}
+              aria-label={`Remove image ${index + 1}`}
+              className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-md bg-[#1A0A0E]/60 text-white opacity-0 transition group-hover:opacity-100 active:scale-90"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="grid aspect-[4/5] w-24 place-items-center rounded-lg border-2 border-dashed border-[#C9184A]/25 bg-[#FFF8F5] text-[#C9184A] transition hover:border-[#C9184A]/50 hover:bg-[#FFF0EC]/60 active:scale-95"
+        >
+          <span className="grid gap-1 px-1 text-center">
+            <ImagePlus size={20} className="mx-auto" />
+            <span className="text-[10px] font-bold leading-tight">Add images</span>
+          </span>
+        </button>
+      </div>
+      <p className="text-xs text-foreground/50">
+        Upload one or more photos from your device — the first image is the main one. Shoppers can swipe through the rest.
+      </p>
+    </div>
+  );
+}

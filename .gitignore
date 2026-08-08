@@ -1,0 +1,58 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Package manager caches
+.npm-cache/
+.pnpm-store/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment variables / secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Local databases (Freebuff desktop app data)
+.freebuff/
+*.db
+*.db-shm
+*.db-wal
+
+# Local tooling / agent data
+.agents/
+.agents/**/*
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs
+logs/
+*.log
+
+# Temporary files
+*.tmp
+*.temp
+.tmp/
+temp/
+
+# Template residue / internal notes not part of the app
+guidelines/
+default_shadcn_theme.css
+src/imports/
