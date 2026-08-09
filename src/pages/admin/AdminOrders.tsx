@@ -9,6 +9,7 @@ import { Invoice } from "../../components/admin/Invoice";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useStore } from "../../context/StoreContext";
+import { apiAdminPaymentProof } from "../../api/endpoints";
 import type { Order } from "../../types";
 import { formatCurrency, formatDate, paymentMethodLabel } from "../../utils/format";
 
@@ -34,6 +35,25 @@ export function AdminOrders() {
   const openDetails = (order: Order) => {
     setViewingId(order.id);
     setViewMode("details");
+  };
+
+  /**
+   * عرض إثبات الدفع: مسار تخزين خاص لا يُعرض مباشرة — يُبث عبر endpoint أدمن محمي
+   * (Blob + Authorization header) ثم يُحوَّل إلى Object URL للمعاينة.
+   */
+  const openScreenshot = async (order: Order) => {
+    if (!order.paymentScreenshot) return;
+    if (order.paymentScreenshot.startsWith("data:")) {
+      setScreenshotPreview(order.paymentScreenshot);
+      return;
+    }
+    if (!order.paymentId) return;
+    try {
+      const blob = await apiAdminPaymentProof(order.paymentId);
+      setScreenshotPreview(URL.createObjectURL(blob));
+    } catch {
+      setScreenshotPreview(null);
+    }
   };
 
   return (
@@ -225,7 +245,7 @@ export function AdminOrders() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setScreenshotPreview(viewing.paymentScreenshot ?? null)}
+                      onClick={() => openScreenshot(viewing)}
                       className="flex items-center gap-1.5 rounded-md border border-border bg-white px-3 py-1.5 text-xs font-bold text-foreground/70 transition hover:border-[#C9184A]/40 hover:text-[#C9184A] active:scale-95"
                     >
                       <Eye size={13} /> View screenshot

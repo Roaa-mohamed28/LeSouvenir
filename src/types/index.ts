@@ -131,6 +131,8 @@ export type OrderStatus = "Pending" | "Preparing" | "Shipped" | "Delivered" | "C
 
 export interface Order {
   id: string;
+  /** المعرّف الرقمي في الـDB (للعمليات عبر الـAPI — لا يُعرض). */
+  dbId?: number;
   customer: string;
   email?: string;
   phone?: string;
@@ -146,8 +148,11 @@ export interface Order {
   notes?: string;
   items: number;
   paymentMethod?: PaymentMethod;
-  /** Base64 screenshot uploaded at checkout for InstaPay / Vodafone Cash orders. */
+  paymentStatus?: string;
+  /** Screenshot source: local preview (data URL) أو storage path من الـAPI. */
   paymentScreenshot?: string;
+  /** معرّف سجل الدفع (لعرض الإثبات عبر endpoint الأدمن المحمي). */
+  paymentId?: number;
   orderedItems?: OrderItemDetail[];
 }
 
@@ -211,6 +216,8 @@ export interface GovernorateDelivery {
   id: string;
   name: string;
   cost: number;
+  /** الاسم الإنجليزي (يُرسل في الـCheckout لمطابقة جدول المحافظات). */
+  nameEn?: string;
 }
 
 export interface StoreSettings {

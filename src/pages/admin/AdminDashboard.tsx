@@ -9,7 +9,10 @@ import { formatCurrency, formatDate } from "../../utils/format";
 
 export function AdminDashboard() {
   const { orders, customers } = useStore();
-  const revenue = orders.reduce((sum, order) => sum + order.total, 0);
+  // الإيراد يستبعد الملغي — قرار التصميم §1.2 (يطابق مقاييس الـBackend)
+  const revenue = orders
+    .filter((order) => order.status !== "Cancelled")
+    .reduce((sum, order) => sum + order.total, 0);
   const pending = orders.filter((order) => order.status === "Pending").length;
   const preparing = orders.filter((order) => order.status === "Preparing").length;
   const delivered = orders.filter((order) => order.status === "Delivered").length;

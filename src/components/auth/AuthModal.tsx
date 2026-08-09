@@ -14,7 +14,7 @@ export function AuthModal() {
 
   if (!authModalOpen) return null;
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
 
@@ -23,14 +23,17 @@ export function AuthModal() {
       return;
     }
 
+    let success = false;
     if (authModalMode === "register") {
       if (!firstName.trim() || !lastName.trim()) {
         setError("Please enter your first and last name.");
         return;
       }
-      registerCustomer({ email, firstName, lastName, password });
+      success = await registerCustomer({ email, firstName, lastName, password });
+      if (!success) setError("Unable to create your account. Check your details and try again.");
     } else {
-      loginCustomer(email, password);
+      success = await loginCustomer(email, password);
+      if (!success) setError("Invalid email or password. Please try again.");
     }
   }
 

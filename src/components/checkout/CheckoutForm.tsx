@@ -13,7 +13,7 @@ const SCREENSHOT_TYPES = ["image/jpeg", "image/png"];
 const SCREENSHOT_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
 
 export function CheckoutForm() {
-  const { cart, cartTotal, clearCart, currentUser, settings, placeOrder, discounts, collections } = useStore();
+  const { cart, cartTotal, clearCart, currentUser, settings, placeOrder, discounts, collections, uploadProof } = useStore();
 
   const initialPayment = useMemo<PaymentMethod>(() => {
     if (settings.payment.visa) return "visa";
@@ -39,8 +39,11 @@ export function CheckoutForm() {
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(initialPayment);
   const [paymentScreenshot, setPaymentScreenshot] = useState("");
+  // مسار الإثبات المخزن (من طبقة الرفع) — يُرسل للـCheckout بدل الـBase64
+  const [proofPath, setProofPath] = useState("");
   const [notes, setNotes] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState("");
   const [orderSubmitted, setOrderSubmitted] = useState(false);
   const [placedOrderId, setPlacedOrderId] = useState("");
   const screenshotInputRef = useRef<HTMLInputElement>(null);
@@ -168,7 +171,7 @@ export function CheckoutForm() {
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleScreenshot = (file?: File) => {
+  const handleScreenshot = async (file?: File) => {
     if (!file) return;
     if (!SCREENSHOT_TYPES.includes(file.type)) {
       setErrors((current) => ({
@@ -184,58 +187,76 @@ export function CheckoutForm() {
       }));
       return;
     }
+    // معاينة محلية فورية + رفع آمن إلى Storage خاص (لا Base64 في الـDB)
     const reader = new FileReader();
-    reader.onload = () => {
-      setPaymentScreenshot(String(reader.result));
-      setErrors((current) => {
-        const next = { ...current };
-        delete next.paymentScreenshot;
-        return next;
-      });
-    };
+    reader.onload = () => setPaymentScreenshot(String(reader.result));
     reader.readAsDataURL(file);
+    setErrors((current) => {
+      const next = { ...current };
+      delete next.paymentScreenshot;
+      return next;
+    });
+    try {
+      const path = await uploadProof(file);
+      setProofPath(path);
+    } catch {
+      setPaymentScreenshot("");
+      setProofPath("");
+      setErrors((current) => ({
+        ...current,
+        paymentScreenshot: "Upload failed — please try again.",
+      }));
+    }
   };
 
   const [placedOrderItems, setPlacedOrderItems] = useState<typeof cart>([]);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setSubmitError("");
     if (!validate()) {
       // Scroll to top of form smoothly to show errors
       window.scrollTo({ top: 150, behavior: "smooth" });
       return;
     }
 
-    const newId = placeOrder({
-      customer: `${contact.firstName} ${contact.lastName}`.trim(),
-      email: contact.email,
-      phone: contact.primaryPhone,
-      secondaryPhone: contact.secondaryPhone,
-      governorate: address.governorate,
-      city: address.city,
-      district: address.district,
-      streetAddress: address.streetAddress,
-      total: grandTotal,
-      discount: appliedDiscount?.amount,
-      discountCode: appliedDiscount?.code,
-      notes: notes.trim() || undefined,
-      items: cart.reduce((sum, item) => sum + item.quantity, 0),
-      paymentMethod,
-      paymentScreenshot: paymentScreenshot || undefined,
-      orderedItems: cart.map((item) => ({
-        productId: item.product.id,
-        productName: item.product.name,
-        selectedScent: item.selectedScent,
-        quantity: item.quantity,
-        unitPrice: item.product.price,
-        image: item.product.image,
-      })),
-    });
+    try {
+      const newId = await placeOrder({
+        customer: `${contact.firstName} ${contact.lastName}`.trim(),
+        email: contact.email,
+        phone: contact.primaryPhone,
+        secondaryPhone: contact.secondaryPhone,
+        governorate: address.governorate,
+        city: address.city,
+        district: address.district,
+        streetAddress: address.streetAddress,
+        total: grandTotal,
+        discount: appliedDiscount?.amount,
+        discountCode: appliedDiscount?.code,
+        notes: notes.trim() || undefined,
+        items: cart.reduce((sum, item) => sum + item.quantity, 0),
+        paymentMethod,
+        proofPath: proofPath || undefined,
+        orderedItems: cart.map((item) => ({
+          productId: item.product.id,
+          productName: item.product.name,
+          selectedScent: item.selectedScent,
+          quantity: item.quantity,
+          unitPrice: item.product.price,
+          image: item.product.image,
+        })),
+      });
 
-    setPlacedOrderId(newId);
-    setPlacedOrderItems([...cart]);
-    setOrderSubmitted(true);
-    clearCart();
+      setPlacedOrderId(newId);
+      setPlacedOrderItems([...cart]);
+      setOrderSubmitted(true);
+      clearCart();
+    } catch (error) {
+      // رسالة آمنة عامة — لا تفاصيل استثناءات داخلية
+      const message = error instanceof Error && error.message ? error.message : "Unable to place your order. Please try again.";
+      setSubmitError(message);
+      window.scrollTo({ top: 150, behavior: "smooth" });
+    }
   };
 
   if (orderSubmitted) {
@@ -546,7 +567,12 @@ export function CheckoutForm() {
                   </div>
                 </div>
 
-                {Object.keys(errors).length > 0 && (
+                {submitError && (
+                  <div className="mt-4 rounded-lg bg-red-50 p-3 text-xs font-semibold text-red-600 border border-red-200">
+                    {submitError}
+                  </div>
+                )}
+                {Object.keys(errors).length > 0 && !submitError && (
                   <div className="mt-4 rounded-lg bg-red-50 p-3 text-xs font-semibold text-red-600 border border-red-200">
                     Please fix the required fields above before placing your order.
                   </div>

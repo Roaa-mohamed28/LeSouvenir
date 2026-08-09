@@ -8,16 +8,17 @@ import { Field } from "../components/ui/Field";
 export function AdminLogin() {
   const { adminLogin } = useStore();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ email: "admin@lesouvenir.com", password: "lesouvenir2026" });
+  const [form, setForm] = useState({ email: "admin@lesouvenir.com", password: "" });
   const [error, setError] = useState("");
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (adminLogin(form.email, form.password)) {
+    setError("");
+    if (await adminLogin(form.email, form.password)) {
       navigate("/admin");
       return;
     }
-    setError("Use admin@lesouvenir.com and lesouvenir2026 for the demo.");
+    setError("Invalid admin credentials. Only an admin account can access the studio.");
   }
 
   return (

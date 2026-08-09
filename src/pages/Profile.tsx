@@ -3,7 +3,7 @@ import { useStore } from "../context/StoreContext";
 import { formatCurrency } from "../utils/format";
 
 export function Profile() {
-  const { orders } = useStore();
+  const { myOrders } = useStore();
 
   return (
     <section className="mx-auto max-w-6xl px-6 py-16 md:px-10">
@@ -15,7 +15,7 @@ export function Profile() {
           <p className="text-foreground/60">demo@lesouvenir.com</p>
         </aside>
         <div className="grid gap-4">
-          {orders.slice(0, 3).map((order) => (
+          {myOrders.slice(0, 3).map((order) => (
             <article key={order.id} className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-border bg-card p-5">
               <div className="flex items-center gap-4">
                 <Package className="text-[#2F6F73]" />

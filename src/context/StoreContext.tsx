@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   customers as seedCustomers,
   collections as seedCollections,
@@ -29,6 +29,81 @@ import type {
   StoreSettings,
   UserAccount,
 } from "../types";
+import {
+  adaptCategoryCard,
+  adaptCollection,
+  adaptCoupon,
+  adaptCustomer,
+  adaptFaq,
+  adaptGovernorate,
+  adaptOrder,
+  adaptProduct,
+  adaptReview,
+  adaptScentFromProduct,
+  adaptSettings,
+  adaptUser,
+  buildScentIdMap,
+} from "../api/adapters";
+import type { GovernorateDelivery } from "../types";
+import {
+  apiAdminApplyDiscount,
+  apiAdminProducts,
+  apiAdminArchiveCategory,
+  apiAdminCategories,
+  apiAdminCollections,
+  apiAdminCoupons,
+  apiAdminCreateCategory,
+  apiAdminCreateCollection,
+  apiAdminCreateCoupon,
+  apiAdminCreateFaq,
+  apiAdminCreateGovernorate,
+  apiAdminCreateProduct,
+  apiAdminCustomers,
+  apiAdminDeleteCollection,
+  apiAdminDeleteCoupon,
+  apiAdminDeleteFaq,
+  apiAdminDeleteGovernorate,
+  apiAdminDeleteProduct,
+  apiAdminDeleteReview,
+  apiAdminFaqs,
+  apiAdminGovernorates,
+  apiAdminModerateReview,
+  apiAdminMoveFaq,
+  apiAdminOrders,
+  apiAdminRemoveDiscount,
+  apiAdminRestoreCategory,
+  apiAdminReviews,
+  apiAdminSettings,
+  apiAdminToggleCollectionVisibility,
+  apiAdminUpdateCategory,
+  apiAdminUpdateCollection,
+  apiAdminUpdateCoupon,
+  apiAdminUpdateFaq,
+  apiAdminUpdateGovernorate,
+  apiAdminUpdateOrderStatus,
+  apiAdminUpdateProduct,
+  apiAdminUpdateSettings,
+  apiAdminUploadProductImage,
+  apiCheckout,
+  apiCreateReview,
+  apiLogin,
+  apiLogout,
+  apiMe,
+  apiMyOrders,
+  apiPublicCategories,
+  apiPublicCollections,
+  apiPublicFaqs,
+  apiPublicGovernorates,
+  apiPublicProducts,
+  apiPublicReviews,
+  apiPublicSettings,
+  apiRegister,
+  apiUploadProof,
+  apiWishlist,
+  apiWishlistToggle,
+  type CheckoutPayload,
+} from "../api/endpoints";
+import { API_ORIGIN, getToken, setToken } from "../api/client";
 
 interface PlaceOrderData {
   customer: string;
@@ -46,6 +121,8 @@ interface PlaceOrderData {
   items: number;
   paymentMethod?: PaymentMethod;
   paymentScreenshot?: string;
+  /** مسار إثبات الدفع من طبقة الرفع (uploadProof) — لا يُقبل مسار اعتباطي. */
+  proofPath?: string;
   orderedItems?: OrderItemDetail[];
 }
 
@@ -53,6 +130,8 @@ interface StoreContextValue {
   products: Product[];
   collections: Collection[];
   orders: Order[];
+  /** طلبات العميل الحالي (من /orders) — فصل عن قائمة الأدمن. */
+  myOrders: Order[];
   customers: Customer[];
   reviews: Review[];
   scents: Scent[];
@@ -65,6 +144,8 @@ interface StoreContextValue {
   cartOpen: boolean;
   wishlist: number[];
   isAdmin: boolean;
+  /** صحيح بعد اكتمال محاولة استعادة الجلسة (حتى لو بلا توكن) — يمنع التوجيه الخاطئ قبل /me. */
+  sessionReady: boolean;
   currentUser: UserAccount | null;
   authModalOpen: boolean;
   authModalMode: "login" | "register";
@@ -75,32 +156,34 @@ interface StoreContextValue {
   clearCart: () => void;
   setCartOpen: (open: boolean) => void;
   toggleWishlist: (productId: number) => void;
-  adminLogin: (email: string, password: string) => boolean;
+  adminLogin: (email: string, password: string) => Promise<boolean>;
   adminLogout: () => void;
 
   // Products
-  addProduct: (product: Omit<Product, "id" | "slug">) => void;
-  updateProduct: (product: Product) => void;
-  deleteProduct: (id: number) => void;
-  applyProductDiscount: (ids: number[], percent: number) => void;
-  removeProductDiscount: (ids: number[]) => void;
+  addProduct: (product: Omit<Product, "id" | "slug">) => Promise<void>;
+  updateProduct: (product: Product) => Promise<void>;
+  deleteProduct: (id: number) => Promise<void>;
+  applyProductDiscount: (ids: number[], percent: number) => Promise<void>;
+  removeProductDiscount: (ids: number[]) => Promise<void>;
 
   // Orders
-  updateOrderStatus: (orderId: string, status: Order["status"]) => void;
-  placeOrder: (data: PlaceOrderData) => string;
+  updateOrderStatus: (orderId: string, status: Order["status"]) => Promise<void>;
+  placeOrder: (data: PlaceOrderData) => Promise<string>;
+  /** رفع إثبات دفع — يعيد المسار المخزن (يُمرَّر للـCheckout). */
+  uploadProof: (file: File) => Promise<string>;
 
   // Collections
-  addCollection: (collection: Omit<Collection, "id" | "slug">) => void;
-  updateCollection: (collection: Collection) => void;
-  deleteCollection: (id: string) => void;
-  toggleCollectionVisibility: (id: string) => void;
+  addCollection: (collection: Omit<Collection, "id" | "slug">) => Promise<void>;
+  updateCollection: (collection: Collection) => Promise<void>;
+  deleteCollection: (id: string) => Promise<void>;
+  toggleCollectionVisibility: (id: string) => Promise<void>;
 
-  // Scents
+  // Scents (لا يوجد Backend لهذه الإدارة — تبقى محلية)
   addScent: (scent: Omit<Scent, "id">) => void;
   updateScent: (scent: Scent) => void;
   deleteScent: (id: string) => void;
 
-  // Notes
+  // Notes (لا يوجد Backend — تبقى محلية)
   addNote: (note: Omit<Note, "id" | "pinned" | "archived">) => void;
   updateNote: (note: Note) => void;
   deleteNote: (id: string) => void;
@@ -109,32 +192,32 @@ interface StoreContextValue {
 
   // Reviews
   addReview: (data: { author: string; product: string; productId?: number; rating: number; body: string }) => void;
-  updateReviewStatus: (id: string, status: Review["status"]) => void;
-  deleteReview: (id: string) => void;
+  updateReviewStatus: (id: string, status: Review["status"]) => Promise<void>;
+  deleteReview: (id: string) => Promise<void>;
 
   // Discounts
-  addDiscount: (discount: Omit<Discount, "id" | "usedCount">) => void;
-  updateDiscount: (discount: Discount) => void;
-  deleteDiscount: (id: string) => void;
+  addDiscount: (discount: Omit<Discount, "id" | "usedCount">) => Promise<void>;
+  updateDiscount: (discount: Discount) => Promise<void>;
+  deleteDiscount: (id: string) => Promise<void>;
 
   // FAQs
-  addFaq: (faq: Omit<FAQItem, "id">) => void;
-  updateFaq: (faq: FAQItem) => void;
-  deleteFaq: (id: string) => void;
-  moveFaq: (id: string, direction: "up" | "down") => void;
+  addFaq: (faq: Omit<FAQItem, "id">) => Promise<void>;
+  updateFaq: (faq: FAQItem) => Promise<void>;
+  deleteFaq: (id: string) => Promise<void>;
+  moveFaq: (id: string, direction: "up" | "down") => Promise<void>;
 
   // Category cards (admin-managed categories shown on the homepage)
-  addCategoryCard: (data: Omit<CategoryCardItem, "id" | "slug">) => void;
-  updateCategoryCard: (id: string, patch: Partial<CategoryCardItem>) => void;
-  archiveCategoryCard: (id: string) => void;
-  restoreCategoryCard: (id: string) => void;
+  addCategoryCard: (data: Omit<CategoryCardItem, "id" | "slug">) => Promise<void>;
+  updateCategoryCard: (id: string, patch: Partial<CategoryCardItem>) => Promise<void>;
+  archiveCategoryCard: (id: string) => Promise<void>;
+  restoreCategoryCard: (id: string) => Promise<void>;
 
   // Settings
-  updateSettings: (patch: Partial<StoreSettings>) => void;
+  updateSettings: (patch: Partial<StoreSettings>) => Promise<void>;
 
   // Customer Auth
-  loginCustomer: (email: string, password: string) => boolean;
-  registerCustomer: (details: { email: string; firstName: string; lastName: string; password?: string }) => void;
+  loginCustomer: (email: string, password: string) => Promise<boolean>;
+  registerCustomer: (details: { email: string; firstName: string; lastName: string; password?: string }) => Promise<boolean>;
   logoutCustomer: () => void;
   openAuthModal: (mode?: "login" | "register") => void;
   closeAuthModal: () => void;
@@ -157,60 +240,194 @@ function usePersistentState<T>(key: string, initial: T) {
     try {
       localStorage.setItem(key, JSON.stringify(state));
     } catch {
-      // Storage quota exceeded (e.g. large uploaded images) — keep state in memory.
+      // Storage quota exceeded — keep state in memory.
     }
   }, [key, state]);
   return [state, setState] as const;
 }
 
-/**
- * Deep-merges persisted settings over the current seed so older localStorage
- * snapshots (missing newer fields like `vodafone` or `homepage.description`)
- * always get the latest defaults without wiping saved values.
- */
-function normalizeSettings(parsed: Partial<StoreSettings>): StoreSettings {
-  return {
-    contact: { ...seedSettings.contact, ...(parsed.contact ?? {}) },
-    delivery: {
-      ...seedSettings.delivery,
-      ...(parsed.delivery ?? {}),
-      governorates: parsed.delivery?.governorates ?? seedSettings.delivery.governorates,
-    },
-    payment: { ...seedSettings.payment, ...(parsed.payment ?? {}) },
-    homepage: { ...seedSettings.homepage, ...(parsed.homepage ?? {}) },
-    policies: { ...seedSettings.policies, ...(parsed.policies ?? {}) },
-  };
+/** تحويل data URL إلى File (لرفع الصور عبر الـAPI بدل تخزين Base64 في الـDB). */
+function dataUrlToFile(dataUrl: string): File | null {
+  const match = /^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl);
+  if (!match) return null;
+  try {
+    const mime = `image/${match[1] === "jpg" ? "jpeg" : match[1]}`;
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const extension = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
+    return new File([bytes], `upload.${extension}`, { type: mime });
+  } catch {
+    return null;
+  }
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [products, setProducts] = usePersistentState<Product[]>("ls_products", seedProducts);
-  const [collections, setCollections] = usePersistentState<Collection[]>("ls_collections", seedCollections);
-  const [orders, setOrders] = usePersistentState<Order[]>("ls_orders", seedOrders);
-  const [customers, setCustomers] = usePersistentState<Customer[]>("ls_customers", seedCustomers);
-  const [reviews, setReviews] = usePersistentState<Review[]>("ls_reviews", seedReviews);
-  const [scents, setScents] = usePersistentState<Scent[]>("ls_scents", seedScents);
-  const [notes, setNotes] = usePersistentState<Note[]>("ls_notes", seedNotes);
-  const [discounts, setDiscounts] = usePersistentState<Discount[]>("ls_discounts", seedDiscounts);
-  const [faqs, setFaqs] = usePersistentState<FAQItem[]>("ls_faqs", seedFaqs);
-  const [categoryCards, setCategoryCards] = usePersistentState<CategoryCardItem[]>("ls_categoryCards", seedCategoryCards);
-  // Settings are deep-merged so older snapshots still pick up newly added fields.
-  const [settings, setSettings] = useState<StoreSettings>(() =>
-    normalizeSettings(loadState<Partial<StoreSettings>>("ls_settings", seedSettings)),
-  );
-  useEffect(() => {
-    try {
-      localStorage.setItem("ls_settings", JSON.stringify(settings));
-    } catch {
-      // Storage quota exceeded — keep state in memory.
-    }
-  }, [settings]);
+  // ── بيانات الكتالوج: تظهر فورًا من الـseeds ثم تُستبدل من الـAPI (لا localStorage) ──
+  const [products, setProducts] = useState<Product[]>(seedProducts);
+  const [collections, setCollections] = useState<Collection[]>(seedCollections);
+  const [categoryCards, setCategoryCards] = useState<CategoryCardItem[]>(seedCategoryCards);
+  const [faqs, setFaqs] = useState<FAQItem[]>(seedFaqs);
+  const [scents, setScents] = useState<Scent[]>(seedScents);
+  const [settings, setSettings] = useState<StoreSettings>(seedSettings);
+  const [reviews, setReviews] = useState<Review[]>(seedReviews);
+  const [orders, setOrders] = useState<Order[]>(seedOrders);
+  const [customers, setCustomers] = useState<Customer[]>(seedCustomers);
+  const [discounts, setDiscounts] = useState<Discount[]>(seedDiscounts);
+  const [notes, setNotes] = useState<Note[]>(seedNotes);
+  const [myOrders, setMyOrders] = useState<Order[]>([]);
+
+  // ── جلسة المستخدم ──
   const [cart, setCart] = usePersistentState<CartItem[]>("ls_cart", []);
   const [cartOpen, setCartOpen] = useState(false);
   const [wishlist, setWishlist] = usePersistentState<number[]>("ls_wishlist", []);
-  const [isAdmin, setIsAdmin] = useState(() => sessionStorage.getItem("ls_admin") === "1");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [sessionReady, setSessionReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<"login" | "register">("login");
+
+  // خرائط pivots (slug العطر → id عددي، اسم المجموعة → id عددي)
+  const scentDbIdsBySlug = useRef<Map<string, number>>(new Map());
+  const collectionIdByName = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    collectionIdByName.current = new Map(collections.map((collection) => [collection.name, Number(collection.id)]));
+  }, [collections]);
+
+  /** تحميل البيانات العامة عند أول فتح — أي فشل يترك الـseeds كـfallback. */
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [productsRes, collectionsRes, categoriesRes, faqsRes, settingsRes, governoratesRes, reviewsRes] =
+          await Promise.all([
+            apiPublicProducts(),
+            apiPublicCollections(),
+            apiPublicCategories(),
+            apiPublicFaqs(),
+            apiPublicSettings(),
+            apiPublicGovernorates(),
+            apiPublicReviews(),
+          ]);
+        if (cancelled) return;
+
+        const apiProducts = productsRes.data;
+        setProducts(apiProducts.map(adaptProduct));
+        setCollections(collectionsRes.data.map(adaptCollection));
+        setCategoryCards(categoriesRes.data.map(adaptCategoryCard));
+        setFaqs(faqsRes.data.map(adaptFaq));
+        setSettings(adaptSettings(settingsRes.data, governoratesRes.data));
+        setReviews(reviewsRes.data.map(adaptReview));
+
+        const scentsFromApi = apiProducts.flatMap(adaptScentFromProduct);
+        if (scentsFromApi.length > 0) setScents(scentsFromApi);
+        scentDbIdsBySlug.current = buildScentIdMap(apiProducts);
+      } catch {
+        // الـseeds تبقى — المتجر يعمل بلا API
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** استعادة الجلسة من التوكن المخزن (لا role مخزَّن — الدور من /me فقط). */
+  useEffect(() => {
+    if (!getToken()) {
+      setSessionReady(true);
+      return;
+    }
+    let cancelled = false;
+    apiMe()
+      .then((res) => {
+        if (cancelled) return;
+        setCurrentUser(adaptUser(res.data));
+        const admin = res.data.role === "admin";
+        setIsAdmin(admin);
+        if (!admin) {
+          apiWishlist()
+            .then((w) => {
+              if (!cancelled) setWishlist(w.data.map((product) => product.id));
+            })
+            .catch(() => {});
+          apiMyOrders()
+            .then((o) => {
+              if (!cancelled) setMyOrders(o.data.map(adaptOrder));
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {
+        setToken(null);
+        setIsAdmin(false);
+      })
+      .finally(() => {
+        if (!cancelled) setSessionReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** 401 من أي طلب — مسح الجلسة فورًا (انتهاء التوكن). */
+  useEffect(() => {
+    const handler = () => {
+      setToken(null);
+      setCurrentUser(null);
+      setIsAdmin(false);
+      setMyOrders([]);
+    };
+    window.addEventListener("ls:unauthorized", handler);
+    return () => window.removeEventListener("ls:unauthorized", handler);
+  }, []);
+
+  /** عند دخول الأدمن — تحميل بيانات لوحة التحكم من الـAPI. */
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [ordersRes, customersRes, couponsRes, reviewsRes, categoriesRes, collectionsRes, faqsRes, govsRes] =
+          await Promise.all([
+            apiAdminOrders(),
+            apiAdminCustomers(),
+            apiAdminCoupons(),
+            apiAdminReviews(),
+            apiAdminCategories(),
+            apiAdminCollections(),
+            apiAdminFaqs(),
+            apiAdminGovernorates(),
+          ]);
+        if (cancelled) return;
+        setOrders(ordersRes.data.map(adaptOrder));
+        setCustomers(customersRes.data.map(adaptCustomer));
+        setDiscounts(couponsRes.data.map(adaptCoupon));
+        setReviews(reviewsRes.data.map(adaptReview));
+        setCategoryCards(categoriesRes.data.map(adaptCategoryCard));
+        setCollections(collectionsRes.data.map(adaptCollection));
+        setFaqs(faqsRes.data.map(adaptFaq));
+        setSettings((current) => ({
+          ...current,
+          delivery: { ...current.delivery, governorates: govsRes.data.map(adaptGovernorate) },
+        }));
+      } catch {
+        // لوحة الأدمن تبقى على آخر حالة معروفة
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
+
+  const refreshAdminProducts = useCallback(async () => {
+    try {
+      const res = await apiAdminProducts();
+      setProducts(res.data.map(adaptProduct));
+      scentDbIdsBySlug.current = buildScentIdMap(res.data);
+    } catch {
+      // تجاهل — تبقى الحالة الحالية
+    }
+  }, []);
 
   const addToCart = useCallback((product: Product, selectedScent?: string, quantity = 1) => {
     setCart((current) => {
@@ -252,149 +469,393 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const clearCart = useCallback(() => setCart([]), []);
 
-  const toggleWishlist = useCallback((productId: number) => {
-    setWishlist((current) =>
-      current.includes(productId) ? current.filter((id) => id !== productId) : [...current, productId],
-    );
-  }, []);
-
-  const adminLogin = useCallback((email: string, password: string) => {
-    const valid = email.trim().toLowerCase() === "admin@lesouvenir.com" && password === "lesouvenir2026";
-    setIsAdmin(valid);
-    if (valid) sessionStorage.setItem("ls_admin", "1");
-    else sessionStorage.removeItem("ls_admin");
-    return valid;
-  }, []);
-
-  const adminLogout = useCallback(() => {
-    setIsAdmin(false);
-    sessionStorage.removeItem("ls_admin");
-  }, []);
-
-  const addProduct = useCallback((product: Omit<Product, "id" | "slug">) => {
-    const slug = product.name.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-    setProducts((current) => [{ ...product, id: Date.now(), slug }, ...current]);
-  }, []);
-
-  const updateProduct = useCallback((product: Product) => {
-    setProducts((current) => current.map((item) => (item.id === product.id ? product : item)));
-  }, []);
-
-  const deleteProduct = useCallback((id: number) => {
-    setProducts((current) => current.filter((item) => item.id !== id));
-  }, []);
-
-  /**
-   * Apply a percentage discount to selected products. The pre-discount price is
-   * captured as `originalPrice` (the true base) so the discount can be updated
-   * or removed later without losing the original value.
-   */
-  const applyProductDiscount = useCallback((ids: number[], percent: number) => {
-    setProducts((current) =>
-      current.map((product) => {
-        if (!ids.includes(product.id)) return product;
-        const base = product.originalPrice ?? product.price;
-        const price = Math.round(base * ((100 - percent) / 100) * 100) / 100;
-        return { ...product, originalPrice: base, price, discountPercent: percent };
-      }),
-    );
-  }, []);
-
-  /** Restore the original price and clear the discount for selected products. */
-  const removeProductDiscount = useCallback((ids: number[]) => {
-    setProducts((current) =>
-      current.map((product) =>
-        ids.includes(product.id)
-          ? {
-              ...product,
-              price: product.originalPrice ?? product.price,
-              originalPrice: undefined,
-              discountPercent: undefined,
-            }
-          : product,
-      ),
-    );
-  }, []);
-
-  const updateOrderStatus = useCallback((orderId: string, status: Order["status"]) => {
-    setOrders((current) => current.map((order) => (order.id === orderId ? { ...order, status } : order)));
-  }, []);
-
-  const placeOrder = useCallback((data: PlaceOrderData) => {
-    const id = `LS-${Math.floor(1000 + Math.random() * 9000)}`;
-    const date = new Date().toISOString().slice(0, 10);
-    const newOrder: Order = { ...data, id, date, status: "Pending" };
-    setOrders((current) => [newOrder, ...current]);
-
-    if (data.discountCode) {
-      setDiscounts((current) =>
-        current.map((discount) =>
-          discount.code.toLowerCase() === data.discountCode!.toLowerCase()
-            ? { ...discount, usedCount: discount.usedCount + 1 }
-            : discount,
-        ),
+  /** Wishlist: محلي للضيف، مرتبط بالـAPI عند تسجيل الدخول (user_id من auth فقط). */
+  const toggleWishlist = useCallback(
+    (productId: number) => {
+      const wasWished = wishlist.includes(productId);
+      setWishlist((current) =>
+        current.includes(productId) ? current.filter((id) => id !== productId) : [...current, productId],
       );
-    }
-
-    if (data.email) {
-      setCustomers((current) => {
-        const existing = current.find((c) => c.email.toLowerCase() === data.email!.toLowerCase());
-        if (existing) {
-          return current.map((c) =>
-            c.id === existing.id
-              ? {
-                  ...c,
-                  orders: c.orders + 1,
-                  spent: c.spent + data.total,
-                  phone: data.phone || c.phone,
-                }
-              : c,
+      if (!currentUser) return;
+      apiWishlistToggle(productId)
+        .then(() => apiWishlist())
+        .then((res) => setWishlist(res.data.map((product) => product.id)))
+        .catch(() => {
+          // إرجاع الحالة عند فشل الخادم
+          setWishlist((current) =>
+            wasWished ? (current.includes(productId) ? current : [...current, productId]) : current.filter((id) => id !== productId),
           );
-        }
-        const name = data.customer || data.email!.split("@")[0];
-        return [
-          ...current,
-          {
-            id: `CUS-${String(current.length + 1).padStart(3, "0")}`,
-            name,
-            email: data.email!,
-            phone: data.phone,
-            orders: 1,
-            spent: data.total,
-          },
-        ];
-      });
+        });
+    },
+    [currentUser, wishlist],
+  );
+
+  // ── Auth ────────────────────────────────────────────────────────────────
+
+  const applyAuthResult = useCallback((token: string, apiUser: Parameters<typeof adaptUser>[0]) => {
+    setToken(token);
+    const user = adaptUser(apiUser);
+    setCurrentUser(user);
+    setIsAdmin(apiUser.role === "admin");
+    if (apiUser.role !== "admin") {
+      apiMyOrders()
+        .then((o) => setMyOrders(o.data.map(adaptOrder)))
+        .catch(() => {});
     }
-
-    return id;
   }, []);
 
-  // Collections CRUD
-  const addCollection = useCallback((col: Omit<Collection, "id" | "slug">) => {
-    const slug = col.name.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-    const newCol: Collection = {
-      ...col,
-      id: `col-${Date.now()}`,
-      slug,
-    };
-    setCollections((current) => [...current, newCol]);
+  const loginCustomer = useCallback(
+    async (email: string, password: string) => {
+      try {
+        const res = await apiLogin({ email: email.trim(), password });
+        applyAuthResult(res.token, res.user);
+        setAuthModalOpen(false);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [applyAuthResult],
+  );
+
+  const registerCustomer = useCallback(
+    async (details: { email: string; firstName: string; lastName: string; password?: string }) => {
+      try {
+        const res = await apiRegister({
+          name: `${details.firstName.trim()} ${details.lastName.trim()}`.trim(),
+          email: details.email.trim(),
+          password: details.password ?? "",
+        });
+        applyAuthResult(res.token, res.user);
+        setAuthModalOpen(false);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [applyAuthResult],
+  );
+
+  const logoutCustomer = useCallback(() => {
+    apiLogout().catch(() => {});
+    setToken(null);
+    setCurrentUser(null);
+    setIsAdmin(false);
+    setMyOrders([]);
   }, []);
 
-  const updateCollection = useCallback((col: Collection) => {
-    setCollections((current) => current.map((item) => (item.id === col.id ? col : item)));
+  const adminLogin = useCallback(async (email: string, password: string) => {
+    try {
+      const res = await apiLogin({ email, password });
+      if (res.user.role !== "admin") {
+        setToken(null);
+        return false;
+      }
+      applyAuthResult(res.token, res.user);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [applyAuthResult]);
+
+  const adminLogout = logoutCustomer;
+
+  const openAuthModal = useCallback((mode: "login" | "register" = "login") => {
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
   }, []);
 
-  const deleteCollection = useCallback((id: string) => {
-    setCollections((current) => current.filter((item) => item.id !== id));
+  const closeAuthModal = useCallback(() => {
+    setAuthModalOpen(false);
   }, []);
 
-  const toggleCollectionVisibility = useCallback((id: string) => {
-    setCollections((current) =>
-      current.map((item) => (item.id === id ? { ...item, visible: !item.visible } : item)),
-    );
+  // ── Checkout ────────────────────────────────────────────────────────────
+
+  const uploadProof = useCallback(async (file: File) => {
+    const res = await apiUploadProof(file);
+    return res.proof_path;
   }, []);
 
-  // Scents CRUD
+  const placeOrder = useCallback(
+    async (data: PlaceOrderData): Promise<string> => {
+      const governorateEntry = settings.delivery.governorates.find((gov) => gov.name === data.governorate);
+      const payload: CheckoutPayload = {
+        items: (data.orderedItems ?? []).map((item) => ({
+          product_id: item.productId,
+          quantity: item.quantity,
+          scent_name: item.selectedScent,
+        })),
+        customer: {
+          name: data.customer,
+          email: data.email,
+          phone: data.phone,
+          secondary_phone: data.secondaryPhone,
+          city: data.city,
+          district: data.district,
+          street_address: data.streetAddress,
+        },
+        payment_method: (data.paymentMethod ?? "visa") as CheckoutPayload["payment_method"],
+        // المحافظة تُرسل بالاسم الإنجليزي لمطابقة جدول المحافظات (الشحن من السيرفر)
+        governorate: governorateEntry?.nameEn ?? data.governorate,
+        coupon_code: data.discountCode,
+        notes: data.notes,
+        proof_path: data.proofPath,
+      };
+
+      const res = await apiCheckout(payload);
+      const order = adaptOrder(res.data);
+      setOrders((current) => [order, ...current]);
+      setMyOrders((current) => [order, ...current]);
+      return order.id;
+    },
+    [settings],
+  );
+
+  // ── Orders ──────────────────────────────────────────────────────────────
+
+  const updateOrderStatus = useCallback(
+    async (orderId: string, status: Order["status"]) => {
+      const target = orders.find((order) => order.id === orderId);
+      if (!target?.dbId) return;
+      try {
+        const res = await apiAdminUpdateOrderStatus(target.dbId, status.toLowerCase());
+        const updated = adaptOrder(res.data);
+        setOrders((current) => current.map((order) => (order.id === orderId ? { ...updated, dbId: target.dbId } : order)));
+      } catch {
+        // انتقال مرفوض (409) — نعيد التحميل لعرض الحالة الصحيحة
+        apiAdminOrders()
+          .then((res) => setOrders(res.data.map(adaptOrder)))
+          .catch(() => {});
+      }
+    },
+    [orders],
+  );
+
+  // ── Products (Admin) ────────────────────────────────────────────────────
+
+  /** رفع صور data-URL إلى الـStorage والعودة بمسارات قابلة للعرض. */
+  const persistImages = useCallback(async (images: string[]): Promise<string[]> => {
+    const persisted: string[] = [];
+    for (const src of images) {
+      if (!src) continue;
+      if (src.startsWith("data:")) {
+        const file = dataUrlToFile(src);
+        if (!file) continue;
+        try {
+          const { path } = await apiAdminUploadProductImage(file);
+          persisted.push(`${API_ORIGIN}/storage/${path}`);
+        } catch {
+          // صورة واحدة فشلت — نتخطاها
+        }
+      } else {
+        persisted.push(src);
+      }
+    }
+    return persisted;
+  }, []);
+
+  const addProduct = useCallback(
+    async (product: Omit<Product, "id" | "slug">) => {
+      const category = categoryCards.find((card) => card.name === product.category);
+      if (!category) return;
+      const images = await persistImages(product.images?.length ? product.images : [product.image]);
+      const scents = [
+        ...new Set(
+          (product.availableScents ?? [])
+            .map((variant) => scentDbIdsBySlug.current.get(variant.id))
+            .filter((id): id is number => typeof id === "number"),
+        ),
+      ];
+      const collections = [
+        ...new Set(
+          (product.collections ?? [])
+            .map((name) => collectionIdByName.current.get(name))
+            .filter((id): id is number => typeof id === "number"),
+        ),
+      ];
+
+      const payload = {
+        category_id: Number(category.id),
+        name: product.name,
+        subtitle: product.subtitle,
+        description: product.description,
+        price: product.price,
+        original_price: product.originalPrice ?? null,
+        discount_percent: product.discountPercent ?? null,
+        image: images[0] ?? null,
+        is_featured: product.featured ?? false,
+        stock_quantity: product.inStock ? null : 0,
+        burn_time: product.burnTime ?? null,
+        ingredients: product.ingredients,
+        how_to_use: product.howToUse,
+        safety: product.safety,
+        notes: product.notes,
+        scents,
+        collections,
+      };
+
+      try {
+        const res = await apiAdminCreateProduct(payload);
+        setProducts((current) => [adaptProduct(res.data), ...current]);
+      } catch {
+        // فشل الإنشاء — لا تغيير
+      }
+    },
+    [categoryCards, persistImages],
+  );
+
+  const updateProduct = useCallback(
+    async (product: Product) => {
+      const category = categoryCards.find((card) => card.name === product.category);
+      const images = await persistImages(product.images?.length ? product.images : [product.image]);
+      const scents = [
+        ...new Set(
+          (product.availableScents ?? [])
+            .map((variant) => scentDbIdsBySlug.current.get(variant.id))
+            .filter((id): id is number => typeof id === "number"),
+        ),
+      ];
+      const collections = [
+        ...new Set(
+          (product.collections ?? [])
+            .map((name) => collectionIdByName.current.get(name))
+            .filter((id): id is number => typeof id === "number"),
+        ),
+      ];
+
+      const payload = {
+        name: product.name,
+        subtitle: product.subtitle,
+        description: product.description,
+        price: product.price,
+        original_price: product.originalPrice ?? null,
+        discount_percent: product.discountPercent ?? null,
+        image: images[0] ?? null,
+        is_featured: product.featured ?? false,
+        stock_quantity: product.inStock ? null : 0,
+        burn_time: product.burnTime ?? null,
+        ingredients: product.ingredients,
+        how_to_use: product.howToUse,
+        safety: product.safety,
+        notes: product.notes,
+        ...(category ? { category_id: Number(category.id) } : {}),
+        scents,
+        collections,
+      };
+
+      try {
+        const res = await apiAdminUpdateProduct(product.id, payload);
+        const updated = adaptProduct(res.data);
+        setProducts((current) => current.map((item) => (item.id === product.id ? updated : item)));
+      } catch {
+        // فشل التحديث — لا تغيير
+      }
+    },
+    [categoryCards, persistImages],
+  );
+
+  const deleteProduct = useCallback(async (id: number) => {
+    try {
+      await apiAdminDeleteProduct(id);
+      setProducts((current) => current.filter((product) => product.id !== id));
+    } catch {
+      // فشل الحذف
+    }
+  }, []);
+
+  const applyProductDiscount = useCallback(
+    async (ids: number[], percent: number) => {
+      try {
+        await apiAdminApplyDiscount(ids, percent);
+        await refreshAdminProducts();
+      } catch {
+        // فشل — تبقى الحالة
+      }
+    },
+    [refreshAdminProducts],
+  );
+
+  const removeProductDiscount = useCallback(
+    async (ids: number[]) => {
+      try {
+        await apiAdminRemoveDiscount(ids);
+        await refreshAdminProducts();
+      } catch {
+        // فشل
+      }
+    },
+    [refreshAdminProducts],
+  );
+
+  // ── Collections (Admin) ─────────────────────────────────────────────────
+
+  const addCollection = useCallback(
+    async (col: Omit<Collection, "id" | "slug">) => {
+      const image = (await persistImages(col.image ? [col.image] : []))[0] ?? null;
+      try {
+        const res = await apiAdminCreateCollection({
+          name: col.name,
+          type: col.type.toLowerCase(),
+          description: col.description,
+          image,
+          accent: col.accent,
+          is_visible: col.visible,
+          display_order: col.displayOrder,
+        });
+        setCollections((current) => [...current, adaptCollection(res.data)]);
+      } catch {
+        // فشل
+      }
+    },
+    [persistImages],
+  );
+
+  const updateCollection = useCallback(
+    async (col: Collection) => {
+      const image = (await persistImages(col.image ? [col.image] : []))[0] ?? null;
+      try {
+        const res = await apiAdminUpdateCollection(Number(col.id), {
+          name: col.name,
+          type: col.type.toLowerCase(),
+          description: col.description,
+          image,
+          accent: col.accent,
+          is_visible: col.visible,
+          display_order: col.displayOrder,
+        });
+        setCollections((current) =>
+          current.map((item) => (String(item.id) === String(col.id) ? adaptCollection(res.data) : item)),
+        );
+      } catch {
+        // فشل
+      }
+    },
+    [persistImages],
+  );
+
+  const deleteCollection = useCallback(async (id: string) => {
+    try {
+      await apiAdminDeleteCollection(Number(id));
+      setCollections((current) => current.filter((item) => String(item.id) !== String(id)));
+      await refreshAdminProducts();
+    } catch {
+      // فشل
+    }
+  }, [refreshAdminProducts]);
+
+  const toggleCollectionVisibility = useCallback(async (id: string) => {
+    try {
+      const res = await apiAdminToggleCollectionVisibility(Number(id));
+      setCollections((current) =>
+        current.map((item) => (String(item.id) === String(id) ? adaptCollection(res.data) : item)),
+      );
+    } catch {
+      // فشل
+    }
+  }, []);
+
+  // ── Scents (محلية — لا Backend) ─────────────────────────────────────────
+
   const addScent = useCallback((scent: Omit<Scent, "id">) => {
     const slug = scent.name.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
     setScents((current) => [...current, { ...scent, id: `${slug}-${Date.now()}` }]);
@@ -415,12 +876,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  // Notes CRUD
+  // ── Notes (محلية — لا Backend) ──────────────────────────────────────────
+
   const addNote = useCallback((note: Omit<Note, "id" | "pinned" | "archived">) => {
-    setNotes((current) => [
-      { ...note, id: `note-${Date.now()}`, pinned: false, archived: false },
-      ...current,
-    ]);
+    setNotes((current) => [{ ...note, id: `note-${Date.now()}`, pinned: false, archived: false }, ...current]);
   }, []);
 
   const updateNote = useCallback((note: Note) => {
@@ -439,174 +898,304 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setNotes((current) => current.map((item) => (item.id === id ? { ...item, archived: !item.archived } : item)));
   }, []);
 
-  // Reviews CRUD
-  const addReview = useCallback((data: { author: string; product: string; productId?: number; rating: number; body: string }) => {
-    const date = new Date().toISOString().slice(0, 10);
-    setReviews((current) => [
-      { id: `REV-${Math.floor(100 + Math.random() * 900)}`, ...data, status: "Pending", date },
-      ...current,
-    ]);
-  }, []);
+  // ── Reviews ─────────────────────────────────────────────────────────────
 
-  const updateReviewStatus = useCallback((id: string, status: Review["status"]) => {
-    setReviews((current) => current.map((item) => (item.id === id ? { ...item, status } : item)));
-  }, []);
-
-  const deleteReview = useCallback((id: string) => {
-    setReviews((current) => current.filter((item) => item.id !== id));
-  }, []);
-
-  // Discounts CRUD
-  const addDiscount = useCallback((discount: Omit<Discount, "id" | "usedCount">) => {
-    setDiscounts((current) => [
-      { ...discount, id: `disc-${Date.now()}`, usedCount: 0 },
-      ...current,
-    ]);
-  }, []);
-
-  const updateDiscount = useCallback((discount: Discount) => {
-    setDiscounts((current) => current.map((item) => (item.id === discount.id ? discount : item)));
-  }, []);
-
-  const deleteDiscount = useCallback((id: string) => {
-    setDiscounts((current) => current.filter((item) => item.id !== id));
-  }, []);
-
-  /** Sort FAQs by display order and renumber them 1..N so ordering never has gaps or ties. */
-  const renumberFaqs = (list: FAQItem[]): FAQItem[] =>
-    [...list]
-      .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
-      .map((faq, index) => ({ ...faq, displayOrder: index + 1 }));
-
-  // FAQ CRUD
-  const addFaq = useCallback((faq: Omit<FAQItem, "id">) => {
-    setFaqs((current) => {
-      const maxOrder = current.reduce((max, item) => Math.max(max, item.displayOrder ?? 0), 0);
-      const next = [...current, { ...faq, id: `faq-${Date.now()}`, displayOrder: faq.displayOrder ?? maxOrder + 1 }];
-      return renumberFaqs(next);
-    });
-  }, []);
-
-  const updateFaq = useCallback((faq: FAQItem) => {
-    setFaqs((current) => renumberFaqs(current.map((item) => (item.id === faq.id ? faq : item))));
-  }, []);
-
-  const deleteFaq = useCallback((id: string) => {
-    setFaqs((current) => renumberFaqs(current.filter((item) => item.id !== id)));
-  }, []);
-
-  const moveFaq = useCallback((id: string, direction: "up" | "down") => {
-    setFaqs((current) => {
-      const sorted = [...current].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
-      const index = sorted.findIndex((item) => item.id === id);
-      const target = direction === "up" ? index - 1 : index + 1;
-      if (index === -1 || target < 0 || target >= sorted.length) return current;
-      const item = sorted[index];
-      const neighbor = sorted[target];
-      return renumberFaqs(
-        current.map((faq) => {
-          if (faq.id === item.id) return { ...faq, displayOrder: neighbor.displayOrder ?? 0 };
-          if (faq.id === neighbor.id) return { ...faq, displayOrder: item.displayOrder ?? 0 };
-          return faq;
-        }),
-      );
-    });
-  }, []);
-
-  // Category cards (homepage + shop chips)
-  const addCategoryCard = useCallback((data: Omit<CategoryCardItem, "id" | "slug">) => {
-    const slug = data.name.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-    setCategoryCards((current) => [
-      ...current,
-      { ...data, id: `cat-${Date.now()}`, slug, archived: false },
-    ]);
-  }, []);
-
-  /**
-   * Update a category card. Renaming a category also renames the products in
-   * that category so the new name shows everywhere on the storefront.
-   */
-  const updateCategoryCard = useCallback(
-    (id: string, patch: Partial<CategoryCardItem>) => {
-      const target = categoryCards.find((item) => item.id === id);
-      if (target && patch.name && patch.name.trim() !== target.name) {
-        const oldName = target.name;
-        const newName = patch.name.trim();
-        setProducts((current) =>
-          current.map((product) =>
-            product.category === oldName ? { ...product, category: newName as Product["category"] } : product,
-          ),
-        );
+  const addReview = useCallback(
+    (data: { author: string; product: string; productId?: number; rating: number; body: string }) => {
+      // العميل المصادق: تُرسل للـAPI (author_name/status من السيرفر). الضيف: محلي (demo).
+      if (currentUser && data.productId) {
+        apiCreateReview({ product_id: data.productId, rating: data.rating, body: data.body })
+          .then((res) => {
+            const review = adaptReview(res.data);
+            setReviews((current) => [review, ...current]);
+          })
+          .catch(() => {});
+        return;
       }
-      setCategoryCards((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+      const date = new Date().toISOString().slice(0, 10);
+      setReviews((current) => [
+        { id: `REV-${Math.floor(100 + Math.random() * 900)}`, ...data, status: "Pending", date },
+        ...current,
+      ]);
     },
-    [categoryCards],
+    [currentUser],
   );
 
-  const archiveCategoryCard = useCallback((id: string) => {
-    setCategoryCards((current) => current.map((item) => (item.id === id ? { ...item, archived: true } : item)));
+  const updateReviewStatus = useCallback(async (id: string, status: Review["status"]) => {
+    try {
+      const res = await apiAdminModerateReview(Number(id), status.toLowerCase() as "pending" | "approved" | "hidden");
+      const updated = adaptReview(res.data);
+      setReviews((current) => current.map((review) => (String(review.id) === String(id) ? updated : review)));
+    } catch {
+      // فشل
+    }
   }, []);
 
-  const restoreCategoryCard = useCallback((id: string) => {
-    setCategoryCards((current) => current.map((item) => (item.id === id ? { ...item, archived: false } : item)));
+  const deleteReview = useCallback(async (id: string) => {
+    try {
+      await apiAdminDeleteReview(Number(id));
+      setReviews((current) => current.filter((review) => String(review.id) !== String(id)));
+    } catch {
+      // فشل
+    }
   }, []);
 
-  // Settings
-  const updateSettings = useCallback((patch: Partial<StoreSettings>) => {
-    setSettings((current) => ({ ...current, ...patch }));
+  // ── Discounts (Admin) ───────────────────────────────────────────────────
+
+  const couponPayload = (discount: Omit<Discount, "id" | "usedCount"> | Discount) => ({
+    code: discount.code,
+    type: discount.type,
+    value: discount.value,
+    expires_at: discount.expiresAt ?? null,
+    usage_limit: discount.usageLimit ?? null,
+    min_order: discount.minOrder ?? null,
+    applies_to: discount.appliesTo,
+    product_ids: discount.productIds,
+    collection_ids: discount.collectionIds.map(Number).filter((id) => Number.isFinite(id)),
+    is_active: discount.active,
+  });
+
+  const addDiscount = useCallback(async (discount: Omit<Discount, "id" | "usedCount">) => {
+    try {
+      const res = await apiAdminCreateCoupon(couponPayload(discount));
+      setDiscounts((current) => [adaptCoupon(res.data), ...current]);
+    } catch {
+      // فشل
+    }
   }, []);
 
-  // Customer Auth
-  const loginCustomer = useCallback((email: string) => {
-    // Simple demo login logic
-    const mockUser: UserAccount = {
-      id: `usr-${Date.now()}`,
-      email: email.trim(),
-      firstName: email.split("@")[0].split(".")[0] || "Customer",
-      lastName: "User",
-    };
-    setCurrentUser(mockUser);
-    setAuthModalOpen(false);
-    return true;
+  const updateDiscount = useCallback(async (discount: Discount) => {
+    try {
+      const res = await apiAdminUpdateCoupon(Number(discount.id), couponPayload(discount));
+      setDiscounts((current) =>
+        current.map((item) => (String(item.id) === String(discount.id) ? adaptCoupon(res.data) : item)),
+      );
+    } catch {
+      // فشل
+    }
   }, []);
 
-  const registerCustomer = useCallback((details: { email: string; firstName: string; lastName: string }) => {
-    const mockUser: UserAccount = {
-      id: `usr-${Date.now()}`,
-      email: details.email.trim(),
-      firstName: details.firstName.trim(),
-      lastName: details.lastName.trim(),
-    };
-    setCurrentUser(mockUser);
-    setAuthModalOpen(false);
-    // Registered users appear in the admin Customers list too.
-    setCustomers((current) => {
-      if (current.some((c) => c.email.toLowerCase() === mockUser.email.toLowerCase())) return current;
-      return [
-        ...current,
-        {
-          id: `CUS-${String(current.length + 1).padStart(3, "0")}`,
-          name: `${mockUser.firstName} ${mockUser.lastName}`.trim(),
-          email: mockUser.email,
-          orders: 0,
-          spent: 0,
-        },
-      ];
-    });
+  const deleteDiscount = useCallback(async (id: string) => {
+    try {
+      await apiAdminDeleteCoupon(Number(id));
+      setDiscounts((current) => current.filter((item) => String(item.id) !== String(id)));
+    } catch {
+      // فشل
+    }
   }, []);
 
-  const logoutCustomer = useCallback(() => {
-    setCurrentUser(null);
+  // ── FAQs (Admin) ────────────────────────────────────────────────────────
+
+  const faqPayload = (faq: Omit<FAQItem, "id">) => ({
+    title_en: faq.titleEn,
+    title_ar: faq.titleAr,
+    steps_en: faq.stepsEn,
+    steps_ar: faq.stepsAr,
+    icon: faq.icon ?? null,
+    display_order: faq.displayOrder ?? 0,
+    is_visible: faq.visible ?? true,
+  });
+
+  const addFaq = useCallback(async (faq: Omit<FAQItem, "id">) => {
+    try {
+      const res = await apiAdminCreateFaq(faqPayload(faq));
+      setFaqs((current) => [...current, adaptFaq(res.data)]);
+    } catch {
+      // فشل
+    }
   }, []);
 
-  const openAuthModal = useCallback((mode: "login" | "register" = "login") => {
-    setAuthModalMode(mode);
-    setAuthModalOpen(true);
+  const updateFaq = useCallback(async (faq: FAQItem) => {
+    try {
+      const res = await apiAdminUpdateFaq(Number(faq.id), faqPayload(faq));
+      setFaqs((current) => current.map((item) => (String(item.id) === String(faq.id) ? adaptFaq(res.data) : item)));
+    } catch {
+      // فشل
+    }
   }, []);
 
-  const closeAuthModal = useCallback(() => {
-    setAuthModalOpen(false);
+  const deleteFaq = useCallback(async (id: string) => {
+    try {
+      await apiAdminDeleteFaq(Number(id));
+      setFaqs((current) => current.filter((item) => String(item.id) !== String(id)));
+    } catch {
+      // فشل
+    }
   }, []);
+
+  const moveFaq = useCallback(async (id: string, direction: "up" | "down") => {
+    try {
+      await apiAdminMoveFaq(Number(id), direction);
+      const res = await apiAdminFaqs();
+      setFaqs(res.data.map(adaptFaq));
+    } catch {
+      // فشل
+    }
+  }, []);
+
+  // ── Category Cards (Admin) ──────────────────────────────────────────────
+
+  const addCategoryCard = useCallback(
+    async (data: Omit<CategoryCardItem, "id" | "slug">) => {
+      const image = (await persistImages(data.image ? [data.image] : []))[0] ?? null;
+      try {
+        const res = await apiAdminCreateCategory({ name: data.name, copy: data.copy, image });
+        setCategoryCards((current) => [...current, adaptCategoryCard(res.data)]);
+      } catch {
+        // فشل
+      }
+    },
+    [persistImages],
+  );
+
+  const updateCategoryCard = useCallback(
+    async (id: string, patch: Partial<CategoryCardItem>) => {
+      const image = patch.image !== undefined ? ((await persistImages(patch.image ? [patch.image] : []))[0] ?? null) : undefined;
+      try {
+        const payload: Record<string, unknown> = {};
+        if (patch.name !== undefined) payload.name = patch.name;
+        if (patch.copy !== undefined) payload.copy = patch.copy;
+        if (patch.image !== undefined) payload.image = image;
+        const res = await apiAdminUpdateCategory(Number(id), payload);
+        setCategoryCards((current) =>
+          current.map((card) => (String(card.id) === String(id) ? adaptCategoryCard(res.data) : card)),
+        );
+        // المنتجات تتبع الفئة تلقائيًا عبر category_id في الـDB — لا تعديل يدوي
+      } catch {
+        // فشل
+      }
+    },
+    [persistImages],
+  );
+
+  const archiveCategoryCard = useCallback(async (id: string) => {
+    try {
+      const res = await apiAdminArchiveCategory(Number(id));
+      setCategoryCards((current) =>
+        current.map((card) => (String(card.id) === String(id) ? adaptCategoryCard(res.data) : card)),
+      );
+    } catch {
+      // فشل
+    }
+  }, []);
+
+  const restoreCategoryCard = useCallback(async (id: string) => {
+    try {
+      const res = await apiAdminRestoreCategory(Number(id));
+      setCategoryCards((current) =>
+        current.map((card) => (String(card.id) === String(id) ? adaptCategoryCard(res.data) : card)),
+      );
+    } catch {
+      // فشل
+    }
+  }, []);
+
+  // ── Settings (Admin) ────────────────────────────────────────────────────
+
+  /** دمج الإعدادات الجديدة مع المحافظات الحالية (المحافظات جدول مستقل). */
+  const updateSettings = useCallback(
+    async (patch: Partial<StoreSettings>) => {
+      const apiPatch: Record<string, unknown> = {};
+      const currentGovernorates = settings.delivery.governorates;
+
+      if (patch.contact !== undefined) apiPatch.contact = patch.contact;
+      if (patch.payment !== undefined) apiPatch.payment = patch.payment;
+      if (patch.policies !== undefined) apiPatch.policies = patch.policies;
+
+      if (patch.homepage !== undefined) {
+        const homepage = { ...patch.homepage };
+        if (typeof homepage.bannerImage === "string" && homepage.bannerImage.startsWith("data:")) {
+          const file = dataUrlToFile(homepage.bannerImage);
+          if (file) {
+            try {
+              const { path } = await apiAdminUploadProductImage(file);
+              homepage.bannerImage = `${API_ORIGIN}/storage/${path}`;
+            } catch {
+              homepage.bannerImage = "";
+            }
+          }
+        }
+        apiPatch.homepage = homepage;
+      }
+
+      // delivery: فصل المحافظات (جدول مستقل) — التحديث عبر endpoints مخصصة
+      let governoratesToSync: GovernorateDelivery[] | undefined;
+      if (patch.delivery !== undefined) {
+        const { governorates, ...rest } = patch.delivery;
+        apiPatch.delivery = rest;
+        governoratesToSync = governorates;
+      }
+
+      try {
+        if (Object.keys(apiPatch).length > 0) {
+          const res = await apiAdminUpdateSettings(apiPatch);
+          const apiSettings = res.data;
+          setSettings((current) => ({
+            contact: { ...current.contact, ...(apiSettings.contact ?? {}) },
+            delivery: { ...current.delivery, ...(apiSettings.delivery ?? {}), governorates: current.delivery.governorates },
+            payment: { ...current.payment, ...(apiSettings.payment ?? {}) },
+            homepage: { ...current.homepage, ...(apiSettings.homepage ?? {}) },
+            policies: { ...current.policies, ...(apiSettings.policies ?? {}) },
+          }));
+        }
+
+        if (governoratesToSync !== undefined) {
+          await syncGovernorates(currentGovernorates, governoratesToSync);
+          const govs = await apiPublicGovernorates();
+          setSettings((current) => ({ ...current, delivery: { ...current.delivery, governorates: govs.data.map(adaptGovernorate) } }));
+        }
+      } catch {
+        // فشل الحفظ — تبقى الحالة
+      }
+    },
+    [settings],
+  );
+
+  const syncGovernorates = useCallback(
+    async (before: GovernorateDelivery[], after: GovernorateDelivery[]) => {
+      const beforeIds = new Set(before.map((gov) => gov.id));
+      const afterIds = new Set(after.map((gov) => gov.id));
+
+      // محذوفة
+      for (const gov of before) {
+        if (!afterIds.has(gov.id) && /^\d+$/.test(gov.id)) {
+          try {
+            await apiAdminDeleteGovernorate(Number(gov.id));
+          } catch {
+            // تجاهل
+          }
+        }
+      }
+
+      for (const gov of after) {
+        const [nameEn = gov.nameEn ?? gov.name, nameAr = ""] = gov.name.split(" / ");
+        if (beforeIds.has(gov.id)) {
+          // تحديث قائمة
+          try {
+            await apiAdminUpdateGovernorate(Number(gov.id), {
+              name_en: gov.nameEn ?? nameEn,
+              name_ar: nameAr,
+              shipping_cost: gov.cost,
+            });
+          } catch {
+            // تجاهل
+          }
+        } else {
+          // جديدة (id مؤقت)
+          try {
+            await apiAdminCreateGovernorate({
+              name_en: gov.nameEn ?? nameEn,
+              name_ar: nameAr,
+              shipping_cost: gov.cost,
+            });
+          } catch {
+            // تجاهل
+          }
+        }
+      }
+    },
+    [],
+  );
 
   const cartTotal = useMemo(
     () => cart.reduce((total, item) => total + item.product.price * item.quantity, 0),
@@ -618,6 +1207,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       products,
       collections,
       orders,
+      myOrders,
       customers,
       reviews,
       scents,
@@ -630,6 +1220,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       cartOpen,
       wishlist,
       isAdmin,
+      sessionReady,
       currentUser,
       authModalOpen,
       authModalMode,
@@ -649,6 +1240,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeProductDiscount,
       updateOrderStatus,
       placeOrder,
+      uploadProof,
       addCollection,
       updateCollection,
       deleteCollection,
@@ -686,6 +1278,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       products,
       collections,
       orders,
+      myOrders,
       customers,
       reviews,
       scents,
@@ -698,6 +1291,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       cartOpen,
       wishlist,
       isAdmin,
+      sessionReady,
       currentUser,
       authModalOpen,
       authModalMode,
@@ -717,6 +1311,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeProductDiscount,
       updateOrderStatus,
       placeOrder,
+      uploadProof,
       addCollection,
       updateCollection,
       deleteCollection,

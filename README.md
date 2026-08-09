@@ -2,7 +2,7 @@
 
 An elegant, premium e-commerce experience for hand-poured home fragrance — wax melts, candles, ceramic burners, tealights, and curated gift sets — paired with a complete single-owner admin studio.
 
-This is a production-ready React + TypeScript single-page application. It ships a polished, fully responsive storefront **and** a full admin dashboard (products, orders, customers, reviews, discounts, collections, categories, scents, notes, FAQ, and settings) in one codebase, with all state persisted in the browser via `localStorage`.
+This is a **full-stack production-ready application**: a React + TypeScript + Vite storefront and admin dashboard (products, orders, customers, reviews, discounts, collections, categories, scents, FAQ, and settings) backed by a **Laravel 12 REST API** with a **MySQL** database, Sanctum token authentication, and a security-first layered architecture (Database → Models → Repositories → Services → Controllers).
 
 ---
 
@@ -13,7 +13,7 @@ Le Souvenir is a boutique home-fragrance brand. The website is split into two ex
 - **Storefront** — the customer-facing shop: an elegant hero, category browsing, product catalog with multi-image cards, product detail pages with scent selection, cart, wishlist, checkout with payment-screenshot verification, contact and FAQ pages, and more.
 - **Admin Studio** — a clean, simple management panel built for a single store owner: manage products, orders, customers, reviews, discounts, collections, categories, scents, sticky notes, FAQ content, and store settings. Changes made in the admin appear instantly on the storefront.
 
-> **Note:** This project uses browser `localStorage` as its data layer (a seeded demo store). There is no external backend or database — everything the admin changes is saved in the visitor's browser and reflected immediately in the UI.
+> **Note:** The storefront and admin share one backend. All products, orders, customers, reviews, discounts, and settings live in the MySQL database and are served through the Laravel API — changes made in the admin are immediately visible to every visitor. The frontend never computes prices or totals; the server is the single source of truth.
 
 ---
 
@@ -27,7 +27,7 @@ Le Souvenir is a boutique home-fragrance brand. The website is split into two ex
 - **Product details** — thumbnail gallery, scent selection for wax melts, full notes (top/heart/base), usage and safety info, quantity, add-to-cart.
 - **Cart & Wishlist** — slide-out cart drawer, cart page, wishlist page, quantities, remove items.
 - **Checkout** — contact details, Egyptian governorate shipping calculator, discount codes, three payment methods (**Visa, InstaPay, Vodafone Cash**), and a required payment-screenshot upload for InstaPay/Vodafone Cash orders (JPG/JPEG/PNG, ≤ 2 MB).
-- **Accounts** — demo login/register and a profile page.
+- **Accounts** — real register/login (Sanctum tokens) and a profile page.
 - **Content pages** — Contact (phone + social media cards), About, FAQ (admin-managed, bilingual Arabic/English), and editable policies (Privacy, Refund, Shipping, Terms).
 - **Reviews** — customers can write reviews with a star rating; new reviews stay **Pending** until approved in the admin.
 
@@ -62,9 +62,34 @@ The technologies below are the actual dependencies of this project (see `package
 | **Lucide React** | Icon set |
 | **Motion** (Framer Motion) | Page/section animations |
 | **React Context API** | Global state management (`StoreContext`) |
-| **localStorage / sessionStorage** | Persistence layer (demo backend) |
+| **Laravel 12 (PHP 8.2+)** | REST API in `backend/` (routes → controllers → services → repositories → models) |
+| **MySQL (InnoDB, utf8mb4)** | Relational database with FKs, unique/check constraints, indexes |
+| **Laravel Sanctum** | Token-based authentication (Bearer tokens) |
+| **Vitest** | Frontend unit tests (`src/api/__tests__`) |
+| **PHPUnit** | Backend tests (`backend/tests` — 159 tests) |
 
-No backend framework, database, or CSS preprocessor is used beyond the above.
+---
+
+## Repository Layout
+
+```
+.
+├── backend/                  # Laravel 12 API (composer install, .env, artisan)
+│   ├── app/Http/Controllers/Api/   # Public · Customer · Admin controllers
+│   ├── app/Services/               # Business logic (Checkout, Orders, Coupons…)
+│   ├── app/Repositories/           # Data access layer (+ contracts)
+│   ├── app/Models/                 # Eloquent models
+│   ├── database/migrations/        # Schema (MySQL/InnoDB/utf8mb4)
+│   ├── database/seeders/           # Reference data + admin + products + coupons
+│   ├── routes/api.php              # /api/v1 routes (76) with rate limits
+│   └── tests/                      # Feature + unit tests
+└── src/                       # React storefront + admin (Vite, npm)
+    ├── api/                   # API client, typed endpoints, adapters
+    ├── context/StoreContext.tsx   # Global state, auth session, API calls
+    └── pages/, components/    # Storefront + admin UI
+```
+
+Design decisions, the database schema, security reviews, and per-layer reports live in the root docs: `DATABASE_DESIGN.md`, `DATABASE_IMPLEMENTATION_REPORT.md`, `MODELS_SECURITY_REVIEW.md`, `REPOSITORIES_REPORT.md`, `SERVICES_REPORT.md`, `API_LAYER_REPORT.md`, `FRONTEND_INTEGRATION_REPORT.md`.
 
 ---
 
@@ -72,34 +97,25 @@ No backend framework, database, or CSS preprocessor is used beyond the above.
 
 ```
 .
+├── backend/                    # Laravel 12 API (see Repository Layout above)
 ├── index.html                  # Vite entry HTML (title/meta)
 ├── package.json                # Scripts + dependencies
 ├── package-lock.json           # Locked dependency tree
 ├── vite.config.ts              # Vite + React + Tailwind plugins
 ├── tsconfig.json               # TypeScript configuration
-├── postcss.config.mjs          # PostCSS (empty — Tailwind v4 manages itself)
-├── pnpm-workspace.yaml         # Workspace metadata
 ├── public/
 │   └── logo.png                # Le Souvenir logo (served at /logo.png)
 ├── src/
 │   ├── main.tsx                # React bootstrap + StoreProvider
 │   ├── App.tsx                 # Root component
 │   ├── routes/AppRoutes.tsx    # All routes (storefront + admin) + lazy loading
-│   ├── context/StoreContext.tsx# Global state, CRUD actions, persistence
+│   ├── context/StoreContext.tsx# Auth session, server data, cart/wishlist, admin CRUD
+│   ├── api/                    # client.ts · endpoints.ts · adapters.ts (+ tests)
 │   ├── types/index.ts          # All shared TypeScript types
-│   ├── data/catalog.ts         # Seed data (products, orders, customers, settings…)
+│   ├── data/catalog.ts         # Legacy static fallbacks (images/descriptions)
 │   ├── hooks/useFilteredProducts.ts  # Search/sort/filter logic
 │   ├── utils/format.ts         # Currency/date/slug/payment-label helpers
-│   ├── components/
-│   │   ├── layout/             # Navbar, Footer, CartDrawer, admin layouts
-│   │   ├── home/               # Hero, CategoryCards, FeaturedProducts, ReviewsSection…
-│   │   ├── products/           # ProductCard, ProductGrid, SearchBar, ScentSelector…
-│   │   ├── checkout/           # CheckoutForm, PaymentMethodSelector, AddressForm
-│   │   ├── common/             # PageHero, CategoryCard, SocialMediaCards…
-│   │   ├── admin/              # AdminModal, AdminTable, ProductEditor, Invoice…
-│   │   ├── ui/                 # Button, Badge, Field, TextArea
-│   │   ├── auth/               # AuthButtons, AuthModal
-│   │   └── faq/                # FAQAccordion
+│   ├── components/             # layout, home, products, checkout, common, admin, ui, auth, faq
 │   ├── pages/                  # Storefront pages (Home, Shop, Checkout, Contact…)
 │   └── pages/admin/            # Admin pages (Dashboard, Products, Orders…)
 └── src/styles/                 # Tailwind entry, theme, fonts, global + print CSS
@@ -107,8 +123,9 @@ No backend framework, database, or CSS preprocessor is used beyond the above.
 
 ### Important folders
 
-- **`src/context/StoreContext.tsx`** — the heart of the app. Exposes products, collections, orders, customers, reviews, scents, notes, discounts, FAQs, category cards, settings, cart, wishlist, and every CRUD action, all persisted to `localStorage` with a `usePersistentState` helper. Settings are deep-merged with defaults so older saved data always picks up new fields.
-- **`src/data/catalog.ts`** — the seed store: 11 products, 4 collections, 5 categories, 4 orders, 4 customers, scents, FAQs, notes, discounts, and default settings.
+- **`src/context/StoreContext.tsx`** — the heart of the frontend. Owns the auth session (restored via `/me` on load), cart, wishlist, and all server data (products, collections, categories, FAQs, settings, governorates, orders, reviews, admin CRUD). It calls the typed API layer in `src/api/` — no business logic or price math lives here.
+- **`src/api/`** — `client.ts` (single fetch wrapper: Bearer token, unified 401/403/404/409/422/429/500 handling), `endpoints.ts` (typed functions per domain), `adapters.ts` (maps API responses to frontend types).
+- **`src/data/catalog.ts`** — legacy static demo catalog. Only used as image/description fallbacks; all real data comes from the API.
 - **`src/routes/AppRoutes.tsx`** — all routes with code-splitting (`React.lazy`), including graceful redirects for legacy category URLs.
 - **`src/styles/`** — Tailwind v4 CSS entry, the Le Souvenir theme tokens, fonts, and the print stylesheet for invoices.
 
@@ -131,7 +148,7 @@ All customer-facing functionality:
 | Contact | `/contact` | Phone + social media cards |
 | About | `/about` | Brand story |
 | FAQ | `/faq` | Admin-managed bilingual guides |
-| Login / Register | `/login`, `/register` | Demo customer auth |
+| Login / Register | `/login`, `/register` | Customer auth (Sanctum tokens) |
 | Profile | `/profile` | Customer account page |
 | Policies | `/privacy-policy`, `/refund-policy`, `/shipping-policy`, `/terms` | Editable legal pages |
 
@@ -139,7 +156,7 @@ All customer-facing functionality:
 
 ## Admin Panel
 
-Reachable under `/admin`. The session is protected by a demo login at `/admin/login` (see [Admin Demo](#admin-demo)). Pages:
+Reachable under `/admin`. The session is protected by real authentication at `/admin/login` (see [Admin Login](#admin-login)). Pages:
 
 | Page | Route | What it does |
 | --- | --- | --- |
@@ -174,12 +191,11 @@ Client-side routing means any static host must be configured to fall back to `in
 
 Global state lives in **`StoreContext`** (React Context + hooks), provided once at the root in `main.tsx`:
 
-- **Persisted to `localStorage`** via a `usePersistentState` helper: products, collections, orders, customers, reviews, scents, notes, discounts, FAQs, category cards, settings, cart, and wishlist. Each slice has its own key (`ls_products`, `ls_orders`, …) and seeds from `src/data/catalog.ts` on first visit.
-- **Session state**: `isAdmin` (stored in `sessionStorage`), the signed-in customer (`currentUser`), and modal open flags live in React state.
-- **Actions**: all mutations go through context callbacks (`addProduct`, `updateOrderStatus`, `placeOrder`, `addReview`, `updateSettings`, …) so any component can read and write the same data.
-- **Discounts**: applying a percentage discount stores `discountPercent` and preserves the original price (`originalPrice`), so discounts can be changed or removed later; the storefront shows the discounted price automatically.
-
-Because there is no backend, all data lives in the browser. Clearing site data resets the store to the seeded demo.
+- **Server data** (products, collections, categories, FAQs, settings, governorates, orders, reviews, admin CRUD) is fetched from the Laravel API through the typed `src/api/` layer and cached in context.
+- **Auth session**: the Bearer token is kept in `localStorage` for persistence across reloads; on load the app calls `/me` to restore the session (`sessionReady` gates protected routes until that completes). The role is always resolved server-side — never trusted from the client.
+- **Local-only state**: the cart (guest carts before checkout) and wishlist fallbacks live in React state / `localStorage`; the wishlist syncs to the API when signed in.
+- **Actions**: mutations call API endpoints through context callbacks (`addProduct`, `updateOrderStatus`, `placeOrder`, `addReview`, `updateSettings`, …) — the server is the source of truth, the UI reflects the response.
+- **Discounts**: computed server-side from coupon rules; the storefront only displays what the API returns.
 
 ---
 
@@ -196,29 +212,71 @@ Because there is no backend, all data lives in the browser. Clearing site data r
 ## Assets
 
 - **`public/logo.png`** — the Le Souvenir logo, served statically at `/logo.png` and used in the homepage hero (transparent background preserved).
-- **Product / collection / category images** — seed data uses remote Unsplash URLs; images uploaded through the admin (products, collections, categories, banner) are stored as base64 data URLs in `localStorage`.
+- **Product / collection / category images** — seeded products reference remote Unsplash URLs; images uploaded through the admin are stored on the server (secure private storage) and served through the API. No base64 is stored in the database.
 - **Icons** — Lucide React components; the TikTok brand icon is an inline SVG.
 - **Fonts** — loaded from Google Fonts in `src/styles/fonts.css`.
 
 ---
 
-## Installation
+## Installation (from scratch)
 
-Requirements: **Node.js 18+** and npm.
+Requirements: **Node.js 18+**, **PHP 8.2+**, **Composer**, and a **MySQL** server (e.g. XAMPP).
+
+### 1. Backend (Laravel API)
+
+```bash
+cd backend
+composer install
+cp .env.example .env
+```
+
+Then edit `backend/.env`: set `DB_DATABASE=lesouvenir` (and `DB_USERNAME`/`DB_PASSWORD` for your MySQL), and set your admin credentials:
+
+```env
+ADMIN_EMAIL=admin@lesouvenir.com
+ADMIN_PASSWORD=your-strong-password
+```
+
+Generate the app key and create + seed the database:
+
+```bash
+php artisan key:generate
+# create the database first, e.g. in phpMyAdmin/MySQL: CREATE DATABASE lesouvenir CHARACTER SET utf8mb4;
+php artisan migrate --seed
+```
+
+Start the API:
+
+```bash
+php artisan serve        # → http://localhost:8000
+```
+
+> The admin account (from `ADMIN_*` env vars) is created by the seeder. If the vars are empty, the seeder prints a random password once in the terminal.
+
+### 2. Frontend (React storefront + admin)
+
+From the project root:
 
 ```bash
 npm install
+npm run dev              # → http://localhost:5173
 ```
+
+The frontend calls `http://localhost:8000/api/v1` by default; override with a root `.env` `VITE_API_URL` if your API runs elsewhere. CORS only allows `localhost:5173` / `127.0.0.1:5173` (see `backend/config/cors.php`).
 
 > A `package-lock.json` is committed, so `npm ci` can be used for fully reproducible installs.
 
 ## Development
 
+Two terminals:
+
 ```bash
+# Terminal 1 — Laravel API
+cd backend && php artisan serve
+
+# Terminal 2 — React dev server (default: http://localhost:5173)
 npm run dev
 ```
-
-Starts the Vite dev server (default: `http://localhost:5173`).
 
 ## Production Build
 
@@ -248,28 +306,28 @@ Serves the production build from `dist/` locally so you can verify it before dep
 
 ## Environment Variables
 
-**None.** The project has no environment variables and contains no real secrets. (Do not add real credentials to the codebase.)
+- **`backend/.env`** — Laravel config: MySQL connection, `APP_KEY`, mail, and the seeded admin credentials (`ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD`). Never commit this file — only `.env.example` is committed.
+- **Root `.env` (optional)** — `VITE_API_URL` to point the frontend at a different API base URL. Defaults to `http://localhost:8000/api/v1`.
+
+No secrets are committed. `.env` files, `node_modules/`, `vendor/`, and build output are gitignored.
 
 ---
 
-## Admin Demo
-
-The admin panel includes **demo credentials only** — they are hardcoded in the client for demonstration purposes and are **not** secure authentication:
+## Admin Login
 
 - URL: `/admin/login`
-- Email: `admin@lesouvenir.com`
-- Password: `lesouvenir2026`
+- Credentials: the `ADMIN_EMAIL` / `ADMIN_PASSWORD` set in `backend/.env` (seeded by `php artisan migrate --seed`).
 
-If you deploy this publicly, replace the demo auth with a real authentication/backend before production use.
+Authentication is real: Sanctum bearer tokens, `role` resolved server-side from `/me`, and every admin route protected by Laravel middleware + policies. The frontend never decides roles — the backend is the source of truth.
 
 ---
 
 ## Deployment
 
-1. `npm install && npm run build` — produces `dist/`.
-2. Host `dist/` on any static host: **Netlify**, **Vercel**, **GitHub Pages**, **Cloudflare Pages**, or an nginx/Apache server.
-3. Configure **SPA rewrites** so all paths fall back to `index.html` (e.g., Netlify `_redirects`: `/* /index.html 200`, or Vercel rewrites in `vercel.json`).
-4. Because data lives in `localStorage`, each visitor starts from the seeded demo store — connect a real backend (API + database) if you need a shared, persistent catalog and orders.
+1. **Backend** — deploy `backend/` on any PHP 8.2+ host (or Docker/Forge-style setup): `composer install --no-dev`, set production `.env` (MySQL, `APP_ENV=production`, `APP_DEBUG=false`), `php artisan migrate --seed` (or just `migrate` on an existing DB), and serve via nginx/Apache pointing at `backend/public`.
+2. **Frontend** — `npm install && npm run build` produces `dist/`; host it on Netlify, Vercel, or nginx, and configure **SPA rewrites** so all paths fall back to `index.html`.
+3. Add your production origin to `backend/config/cors.php` (never `*` with credentials).
+4. Pending for production: a real payment gateway + webhooks, email verification/password reset, and TLS.
 
 ---
 
@@ -280,15 +338,18 @@ If you deploy this publicly, replace the demo auth with a real authentication/ba
 git clone https://github.com/Roaa-mohamed28/LeSouvenir.git
 cd LeSouvenir
 
-# Install
-npm install
+# Backend
+git -C backend ...  # (the backend lives in backend/, no separate repo)
+cd backend && composer install && cp .env.example .env
+# set DB_* + ADMIN_* in backend/.env, then:
+php artisan key:generate && php artisan migrate --seed && php artisan serve
 
-# Run
-npm run dev
+# Frontend (project root)
+cd .. && npm install && npm run dev
 
 # Verify
-npm run typecheck
-npm run build
+npm run typecheck && npm run build
+cd backend && php artisan test
 
 # Contribute
 git checkout -b feature/my-change
@@ -303,10 +364,11 @@ git push origin feature/my-change
 
 ## Important Notes
 
-- **Data is stored in the browser** (`localStorage` / `sessionStorage`). Clearing site data resets everything to the seeded demo state. There is no server-side database in this project.
-- **Admin changes appear instantly** on the storefront because both share the same state and seed data.
-- **Product discounts** preserve the original price (`originalPrice`) so they can be changed or removed anytime; items already in a customer's cart keep the price at the time they were added.
-- **Payment screenshots** (InstaPay / Vodafone Cash) are stored with the order as base64 and can be viewed from Admin → Orders → details. Keep uploads ≤ 2 MB to stay within browser storage limits.
-- **Renaming a category** in Admin → Categories renames all products in that category, keeping the storefront consistent.
+- **All data lives in MySQL** and is served through the Laravel API. The frontend sends only IDs/quantities/shipping data — the server computes subtotal, discount, shipping, and total inside a DB transaction with row locks.
+- **Admin changes appear instantly** on the storefront because both read the same API.
+- **Payment screenshots** (InstaPay / Vodafone Cash) are uploaded to private server storage; only the owner/admin can view them via a protected endpoint.
+- **Product discounts** preserve the original price in the database; the discounted price is computed server-side.
+- **Renaming a category** updates all products in that category (server-side), keeping the storefront consistent.
 - **Scents** can be deactivated without unlinking them from existing products; inactive scents are hidden from newly created products.
 - The app targets desktop, tablet, and mobile — pay attention to the mobile checkout bar and swipeable product galleries when testing.
+- Run the full verification before shipping: `cd backend && php artisan test` (159 tests) and `npm run typecheck && npm test && npm run build`.

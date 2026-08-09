@@ -57,17 +57,19 @@ function AdminSidebar({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export function AdminLayout() {
-  const { isAdmin } = useStore();
+  const { isAdmin, sessionReady } = useStore();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
+    // لا نعيد التوجيه قبل اكتمال استعادة الجلسة (حتى لا يُطرد أدمن صالح عند تحديث الصفحة)
+    if (!sessionReady) return;
     if (!isAdmin) {
       navigate("/admin/login", { replace: true });
     }
-  }, [isAdmin, navigate]);
+  }, [isAdmin, sessionReady, navigate]);
 
-  if (!isAdmin) {
+  if (!sessionReady || !isAdmin) {
     return null;
   }
 

@@ -1,0 +1,352 @@
+<?php
+
+namespace App\Services;
+
+use App\Exceptions\Domain\InsufficientStock;
+use App\Exceptions\Domain\InvalidCoupon;
+use App\Exceptions\Domain\ProductUnavailable;
+use App\Models\Governorate;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\Payment;
+use App\Models\CouponRedemption;
+use App\Repositories\Contracts\CouponRepositoryInterface;
+use App\Repositories\Contracts\ProductRepositoryInterface;
+use App\Support\Money;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+
+/**
+ * CheckoutService — المعاملة الحرجة رقم 1 (التصميم §3.2): إنشاء الطلب كاملًا.
+ *
+ * 🔒 معاملة واحدة شاملة: أي فشل في أي خطوة = ROLLBACK كامل، لا حالة جزئية أبدًا.
+ *   لا طلب بلا عناصر، لا كوبون مستهلك بلا طلب، لا مخزون منقوص بلا طلب.
+ *
+ * الأمان (Non-Negotiable):
+ * - لا يُقبل user_id/total/subtotal/discount/shipping/unit_price/status/payment_status
+ *   من العميل إطلاقًا — كل المجاميع تُحسب خادميًا من أسعار الـDB المقفولة.
+ * - user_id يأتي من السياق المصادق عليه (auth()->id()) في الـController لاحقًا — معامل هنا.
+ * - proof_path يُعتبر قيمة صادرة عن طبقة الرفع/التخزين (مُتحقق منها هناك) — الـService
+ *   يرفض أي مسار يبدو غير موثوق (traversal / data-URL / URL مطلق / امتداد غير صورة).
+ * - المخزون: تحديث ذرّي مشروط (compare-and-set) — لا بيع زائد ولا مخزون سالب.
+ * - الكوبون: استهلاك ذرّي مشروط + قيد UNIQUE(order_id) في coupon_redemptions.
+ */
+class CheckoutService
+{
+    private const PAYMENT_METHODS = ['visa', 'instapay', 'vodafone'];
+
+    private const PROOF_REQUIRED_METHODS = ['instapay', 'vodafone'];
+
+    /** نمط مسار إثبات الدفع: مسار نسبي بامتداد صورة فقط (لا data-URL/URL/مسارات مطلقة). */
+    private const PROOF_PATH_PATTERN = '/^[a-zA-Z0-9_\-]+(?:\/[a-zA-Z0-9_\-]+)*\.(?:jpg|jpeg|png|webp)$/';
+
+    public function __construct(
+        private readonly ProductRepositoryInterface $products,
+        private readonly CouponRepositoryInterface $coupons,
+        private readonly CouponService $couponService,
+        private readonly AuditLogService $audit,
+    ) {
+    }
+
+    /**
+     * تنفيذ الطلب — خطوات التصميم §3.2 بالترتيب داخل DB::transaction واحدة.
+     *
+     * @param  array<int, array{product_id: int, quantity: int, scent_name?: string|null}>  $items
+     * @param  array{name: string, email?: string|null, phone?: string|null, secondary_phone?: string|null, city?: string|null, district?: string|null, street_address?: string|null}  $customer
+     */
+    public function checkout(
+        array $items,
+        array $customer,
+        string $paymentMethod,
+        ?string $governorateName = null,
+        ?string $couponCode = null,
+        ?string $proofPath = null,
+        ?string $notes = null,
+        ?int $userId = null,
+        ?string $idempotencyKey = null,
+    ): Order {
+        // تحقق سريع من المدخلات (لا Business Logic — منع البيانات الخبيثة فقط)
+        $this->assertValidInput($items, $customer, $paymentMethod, $proofPath);
+
+        return DB::transaction(function () use ($items, $customer, $paymentMethod, $governorateName, $couponCode, $proofPath, $notes, $userId, $idempotencyKey) {
+            // 1) قفل صفوف المنتجات (SELECT ... FOR UPDATE) — أسعار ومخزون متسقان
+            $productIds = array_values(array_unique(array_column($items, 'product_id')));
+            $lockedProducts = $this->products->findByIdsForUpdate($productIds);
+            $lockedProducts->load('collections');
+
+            // 2) تحقق من وجود المنتجات والكميات
+            $this->assertProductsAvailable($items, $lockedProducts);
+
+            // 3+4) حساب الأسعار والمجاميع خادميًا من أسعار الـDB المقفولة
+            [$subtotalCents, $priceCentsMap] = $this->computeSubtotal($items, $lockedProducts);
+
+            // 5) التحقق من الكوبون (على الصف المقفول FOR UPDATE)
+            $coupon = null;
+            $discountCents = 0;
+            if ($couponCode !== null && trim($couponCode) !== '') {
+                $coupon = $this->coupons->findActiveByCodeForUpdate(trim($couponCode));
+                if (! $coupon) {
+                    throw new InvalidCoupon('This discount code is invalid.');
+                }
+                $cartProductIds = $lockedProducts->pluck('id')->all();
+                $cartCollectionIds = $lockedProducts->flatMap(fn ($p) => $p->collections->pluck('id'))->unique()->values()->all();
+                $this->couponService->assertValidCoupon($coupon, $subtotalCents, $cartProductIds, $cartCollectionIds);
+                $discountCents = $coupon->type === 'percentage'
+                    ? Money::percentDiscount($subtotalCents, $coupon->value)
+                    : Money::fixedDiscount($subtotalCents, $coupon->value);
+            }
+
+            // 6) الشحن: تكلفة المحافظة أو defaultShippingCost أو 0 فوق حد الشحن المجاني
+            $shippingCents = $this->computeShipping($subtotalCents, $governorateName);
+
+            // 7) الإجمالي = max(0, subtotal − discount + shipping)
+            $totalCents = max(0, $subtotalCents - $discountCents + $shippingCents);
+
+            // 8) خصم المخزون الذرّي المشروط لكل منتج — أي فشل = ROLLBACK
+            foreach ($items as $item) {
+                if (! $this->products->decrementStockQuantity((int) $item['product_id'], (int) $item['quantity'])) {
+                    throw new InsufficientStock('Not enough stock for one or more products.', (int) $item['product_id']);
+                }
+            }
+
+            // 9) استهلاك الكوبون الذرّي المشروط — فشل (بلغ الحد) = ROLLBACK
+            if ($coupon !== null && ! $this->coupons->incrementUsedCount($coupon->id)) {
+                throw new InvalidCoupon('This discount code has reached its usage limit.');
+            }
+
+            // 10) إنشاء الطلب (Snapshots + مجاميع محسوبة خادميًا) — رقم متسلسل فريد
+            $paymentStatus = in_array($paymentMethod, self::PROOF_REQUIRED_METHODS, true) ? 'awaiting_proof' : 'pending';
+            $order = $this->createOrder($customer, $paymentMethod, $paymentStatus, $subtotalCents, $discountCents, $shippingCents, $totalCents, $coupon?->id, $governorateName, $notes, $userId);
+
+            // 11) عناصر الطلب (Snapshots + unit_price/line_total خادمية)
+            $this->createOrderItems($order->id, $items, $lockedProducts, $priceCentsMap);
+
+            // 12) سجل الدفع (دورة حياة مستقلة — التصميم §2.2)
+            $this->createPayment($order->id, $paymentMethod, $paymentStatus, $totalCents, $proofPath, $idempotencyKey);
+
+            // 13) سجل استهلاك الكوبون (UNIQUE(order_id) يمنع المعالجة المزدوجة)
+            if ($coupon !== null) {
+                $this->createRedemption($coupon->id, $order->id, $userId, $discountCents);
+            }
+
+            // 14) التدقيق (داخل نفس المعاملة)
+            $this->audit->record(
+                'order.created',
+                'order',
+                $order->id,
+                null,
+                ['order_number' => $order->order_number, 'total' => $order->total, 'payment_method' => $paymentMethod, 'payment_status' => $paymentStatus],
+                $userId,
+                $userId !== null ? 'customer' : 'system',
+            );
+
+            return $order->fresh(['items', 'payments', 'coupon', 'redemption']);
+        });
+    }
+
+    /** إنشاء الطلب مع توليد order_number متسلسل آمن (LS-{id}). */
+    private function createOrder(
+        array $customer,
+        string $paymentMethod,
+        string $paymentStatus,
+        int $subtotalCents,
+        int $discountCents,
+        int $shippingCents,
+        int $totalCents,
+        ?int $couponId,
+        ?string $governorateName,
+        ?string $notes,
+        ?int $userId,
+    ): Order {
+        $order = new Order();
+        $order->forceFill([
+            // مؤقت فريد (ضمن VARCHAR(20)) أثناء المعاملة — يُستبدل فورًا بالرقم المتسلسل LS-{id}
+            'order_number' => 'TMP-'.Str::lower(Str::random(12)),
+            'user_id' => $userId,
+            'status' => 'pending',
+            'payment_method' => $paymentMethod,
+            'payment_status' => $paymentStatus,
+            'subtotal' => Money::fromCents($subtotalCents),
+            'discount_amount' => Money::fromCents($discountCents),
+            'shipping_cost' => Money::fromCents($shippingCents),
+            'total' => Money::fromCents($totalCents),
+            'coupon_id' => $couponId,
+            'customer_name' => $customer['name'] ?? '',
+            'customer_email' => $customer['email'] ?? null,
+            'customer_phone' => $customer['phone'] ?? null,
+            'customer_secondary_phone' => $customer['secondary_phone'] ?? null,
+            'governorate_name' => $governorateName,
+            'city' => $customer['city'] ?? null,
+            'district' => $customer['district'] ?? null,
+            'street_address' => $customer['street_address'] ?? null,
+            'notes' => $notes !== null && trim($notes) !== '' ? $notes : null,
+        ]);
+        $order->save();
+
+        // الرقم المتسلسل: AUTO_INCREMENT يضمن التفرد حتى مع الطلبات المتزامنة (التصميم §2.2)
+        $order->forceFill(['order_number' => 'LS-'.$order->id])->save();
+
+        return $order;
+    }
+
+    private function createOrderItems(int $orderId, array $items, EloquentCollection $lockedProducts, array $priceCentsMap): void
+    {
+        foreach ($items as $item) {
+            $product = $lockedProducts->firstWhere('id', (int) $item['product_id']);
+            $unitPriceCents = $priceCentsMap[$product->id] ?? 0;
+            $lineTotalCents = $unitPriceCents * (int) $item['quantity'];
+
+            $orderItem = new OrderItem();
+            $orderItem->forceFill([
+                'order_id' => $orderId,
+                'product_id' => $product->id,
+                'product_name' => $product->name,
+                'scent_name' => isset($item['scent_name']) && $item['scent_name'] !== '' ? (string) $item['scent_name'] : null,
+                'unit_price' => Money::fromCents($unitPriceCents),
+                'quantity' => (int) $item['quantity'],
+                'line_total' => Money::fromCents($lineTotalCents),
+                'image_path' => $product->image,
+            ]);
+            $orderItem->save();
+        }
+    }
+
+    private function createPayment(int $orderId, string $method, string $status, int $amountCents, ?string $proofPath, ?string $idempotencyKey): void
+    {
+        $payment = new Payment();
+        $payment->forceFill([
+            'order_id' => $orderId,
+            'method' => $method,
+            'amount' => Money::fromCents($amountCents),
+            'status' => $status,
+            'proof_path' => in_array($method, self::PROOF_REQUIRED_METHODS, true) ? $proofPath : null,
+            'idempotency_key' => $idempotencyKey !== null && $idempotencyKey !== '' ? mb_substr($idempotencyKey, 0, 100) : null,
+        ]);
+        $payment->save();
+    }
+
+    private function createRedemption(int $couponId, int $orderId, ?int $userId, int $amountCents): void
+    {
+        // منع مبكر لـ UNIQUE(coupon_id, user_id) — القيد الفريد يبقى الحارس الأخير
+        if ($userId !== null) {
+            $alreadyUsed = CouponRedemption::where('coupon_id', $couponId)
+                ->where('user_id', $userId)
+                ->exists();
+            if ($alreadyUsed) {
+                throw new InvalidCoupon('This discount code has already been used by this account.');
+            }
+        }
+
+        $redemption = new CouponRedemption();
+        $redemption->forceFill([
+            'coupon_id' => $couponId,
+            'order_id' => $orderId,
+            'user_id' => $userId,
+            'amount_applied' => Money::fromCents($amountCents),
+        ]);
+        $redemption->save();
+    }
+
+    /** حساب الشحن: تكلفة المحافظة النشطة، أو defaultShippingCost، أو 0 فوق حد الشحن المجاني. */
+    private function computeShipping(int $subtotalCents, ?string $governorateName): int
+    {
+        $freeShippingAbove = $this->deliverySetting('freeShippingAbove');
+        if ($freeShippingAbove !== null && $subtotalCents >= Money::toCents($freeShippingAbove)) {
+            return 0;
+        }
+
+        if ($governorateName !== null && trim($governorateName) !== '') {
+            $governorate = Governorate::where('is_active', true)
+                ->where(fn ($q) => $q->where('name_en', $governorateName)->orWhere('name_ar', $governorateName))
+                ->first();
+            if ($governorate) {
+                return Money::toCents($governorate->shipping_cost);
+            }
+        }
+
+        $default = $this->deliverySetting('defaultShippingCost');
+
+        return Money::toCents($default ?? 0);
+    }
+
+    private function deliverySetting(string $key): mixed
+    {
+        $delivery = \App\Models\Setting::find('delivery');
+
+        return $delivery ? ($delivery->value[$key] ?? null) : null;
+    }
+
+    /** حساب subtotal من الأسعار المقفولة + خريطة سعر الوحدة لكل منتج. */
+    private function computeSubtotal(array $items, EloquentCollection $lockedProducts): array
+    {
+        $subtotalCents = 0;
+        $priceCentsMap = [];
+
+        foreach ($items as $item) {
+            $product = $lockedProducts->firstWhere('id', (int) $item['product_id']);
+            $priceCents = Money::toCents($product->price);
+            $priceCentsMap[$product->id] = $priceCents;
+            $subtotalCents += $priceCents * (int) $item['quantity'];
+        }
+
+        return [$subtotalCents, $priceCentsMap];
+    }
+
+    private function assertProductsAvailable(array $items, EloquentCollection $lockedProducts): void
+    {
+        foreach ($items as $item) {
+            $product = $lockedProducts->firstWhere('id', (int) $item['product_id']);
+            if (! $product) {
+                throw new ProductUnavailable('A product in your cart is no longer available.', (int) $item['product_id']);
+            }
+            if ((int) $item['quantity'] < 1) {
+                throw new InvalidArgumentException('Quantity must be at least 1 for every item.');
+            }
+            // ممنوع البيع الزائد: الكمية المطلوبة تتجاوز المخزون المتتبع
+            if ($product->stock_quantity !== null && $product->stock_quantity < (int) $item['quantity']) {
+                throw new InsufficientStock('Not enough stock for one or more products.', $product->id);
+            }
+        }
+    }
+
+    private function assertValidInput(array $items, array $customer, string $paymentMethod, ?string $proofPath): void
+    {
+        if ($items === []) {
+            throw new InvalidArgumentException('Cart cannot be empty.');
+        }
+        if (! in_array($paymentMethod, self::PAYMENT_METHODS, true)) {
+            throw new InvalidArgumentException('Unsupported payment method.');
+        }
+        $name = $customer['name'] ?? '';
+        if (! is_string($name) || trim($name) === '' || mb_strlen(trim($name)) > 150) {
+            throw new InvalidArgumentException('Customer name is required (max 150 chars).');
+        }
+        if (isset($customer['email']) && $customer['email'] !== null && mb_strlen((string) $customer['email']) > 255) {
+            throw new InvalidArgumentException('Customer email is too long.');
+        }
+
+        if (in_array($paymentMethod, self::PROOF_REQUIRED_METHODS, true)) {
+            $this->assertValidProofPath($proofPath);
+        }
+    }
+
+    /**
+     * تحقق دفاعي من مسار إثبات الدفع.
+     * القاعدة: قيمة صادرة عن طبقة الرفع/التخزين (Storage) — هنا نرفض أي شيء قد يكون
+     * مسارًا غير موثوق: traversal (..)، مسار مطلق، data-URL، URL، أو امتداد غير صورة.
+     */
+    private function assertValidProofPath(?string $proofPath): void
+    {
+        if ($proofPath === null || trim($proofPath) === '') {
+            throw new InvalidArgumentException('A payment proof screenshot is required for this payment method.');
+        }
+        $path = trim($proofPath);
+        if (str_contains($path, '..') || str_starts_with($path, '/') || str_contains($path, '\\')
+            || str_contains($path, ':') || str_contains($path, '//')
+            || ! preg_match(self::PROOF_PATH_PATTERN, $path)) {
+            throw new InvalidArgumentException('Invalid payment proof path.');
+        }
+    }
+}
