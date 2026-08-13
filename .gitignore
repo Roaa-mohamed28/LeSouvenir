@@ -55,4 +55,17 @@ temp/
 # Template residue / internal notes not part of the app
 guidelines/
 default_shadcn_theme.css
-src/imports/
+resources/js/imports/
+
+# ── Laravel (merged from the former backend/.gitignore) ──
+/vendor
+/public/build
+/public/hot
+/public/storage
+/storage/*.key
+/storage/pail
+/.phpunit.cache
+.phpunit.result.cache
+Homestead.json
+Homestead.yaml
+/auth.json
