@@ -35,7 +35,7 @@ class ProductController extends Controller
             'collectionSlug' => $filters['collection'] ?? null,
             'search' => $filters['search'] ?? null,
             'sort' => $filters['sort'] ?? null,
-        ], (int) $request->input('per_page', 12));
+        ], $this->perPage($request, 12));
 
         return ProductResource::collection($paginator)->response();
     }
@@ -54,18 +54,18 @@ class ProductController extends Controller
     public function featured(Request $request): JsonResponse
     {
         return ProductResource::collection(
-            $this->products->paginateFeatured((int) $request->input('per_page', 12))
+            $this->products->paginateFeatured($this->perPage($request, 12))
         )->response();
     }
 
     /** تقييمات المنتج المعتمدة فقط (صفحة المنتج). */
-    public function reviews(string $slug, ReviewService $reviews): JsonResponse
+    public function reviews(Request $request, string $slug, ReviewService $reviews): JsonResponse
     {
         $product = $this->products->show($slug, []);
         abort_unless($product, 404, 'Product not found.');
 
         return ReviewResource::collection(
-            $reviews->paginateApprovedForProduct($product->id, (int) request()->input('per_page', 10))
+            $reviews->paginateApprovedForProduct($product->id, $this->perPage($request, 10))
         )->response();
     }
 }

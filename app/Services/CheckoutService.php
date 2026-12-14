@@ -252,7 +252,8 @@ class CheckoutService
     /** حساب الشحن: تكلفة المحافظة النشطة، أو defaultShippingCost، أو 0 فوق حد الشحن المجاني. */
     private function computeShipping(int $subtotalCents, ?string $governorateName): int
     {
-        $freeShippingAbove = $this->deliverySetting('freeShippingAbove');
+        $delivery = \App\Models\Setting::find('delivery')?->value ?? [];
+        $freeShippingAbove = $delivery['freeShippingAbove'] ?? null;
         if ($freeShippingAbove !== null && $subtotalCents >= Money::toCents($freeShippingAbove)) {
             return 0;
         }
@@ -266,16 +267,7 @@ class CheckoutService
             }
         }
 
-        $default = $this->deliverySetting('defaultShippingCost');
-
-        return Money::toCents($default ?? 0);
-    }
-
-    private function deliverySetting(string $key): mixed
-    {
-        $delivery = \App\Models\Setting::find('delivery');
-
-        return $delivery ? ($delivery->value[$key] ?? null) : null;
+        return Money::toCents($delivery['defaultShippingCost'] ?? 0);
     }
 
     /** حساب subtotal من الأسعار المقفولة + خريطة سعر الوحدة لكل منتج. */

@@ -28,7 +28,7 @@ class AdminAuditLogController extends Controller
             $this->audit->paginate(
                 $request->input('action'),
                 $request->input('entity_type'),
-                (int) $request->input('per_page', 20),
+                $this->perPage($request, 20),
             )
         )->response();
     }

@@ -20,7 +20,7 @@ class AdminCouponController extends Controller
     public function index(Request $request): JsonResponse
     {
         return CouponResource::collection(
-            $this->coupons->paginate($request->input('search'), (int) $request->input('per_page', 20))
+            $this->coupons->paginate($request->input('search'), $this->perPage($request, 20))
         )->response();
     }
 

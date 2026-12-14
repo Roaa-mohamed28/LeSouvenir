@@ -33,7 +33,7 @@ class AdminOrderController extends Controller
         ]);
 
         return OrderResource::collection(
-            $this->orders->paginateAdmin($filters, (int) $request->input('per_page', 20))
+            $this->orders->paginateAdmin($filters, $this->perPage($request, 20))
         )->response();
     }
 

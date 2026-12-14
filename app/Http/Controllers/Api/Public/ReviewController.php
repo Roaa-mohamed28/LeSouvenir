@@ -22,7 +22,7 @@ class ReviewController extends Controller
     public function index(Request $request): JsonResponse
     {
         return ReviewResource::collection(
-            $this->reviews->paginateApproved((int) $request->input('per_page', 10))
+            $this->reviews->paginateApproved($this->perPage($request, 10))
         )->response();
     }
 }

@@ -6,6 +6,7 @@ use App\Exceptions\Domain\InvalidOrderTransition;
 use App\Exceptions\Domain\InvalidPaymentTransition;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\Product;
 use App\Repositories\Contracts\OrderRepositoryInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -79,6 +80,18 @@ class OrderService
 
             $order->forceFill(['status' => $newStatus])->save();
 
+            // استعادة المخزون المتتبع عند إلغاء الطلب
+            if ($newStatus === 'cancelled') {
+                $order->loadMissing('items');
+                foreach ($order->items as $item) {
+                    if ($item->product_id !== null && $item->quantity > 0) {
+                        Product::where('id', $item->product_id)
+                            ->whereNotNull('stock_quantity')
+                            ->increment('stock_quantity', (int) $item->quantity);
+                    }
+                }
+            }
+
             $this->audit->record(
                 'order.status_changed',
                 'order',
@@ -124,11 +137,11 @@ class OrderService
 
             if ($newStatus === 'verified') {
                 $payment->forceFill(['verified_by' => $actorId, 'verified_at' => now()])->save();
+            }
 
-                $order = $payment->order;
-                if ($order && $order->payment_status !== 'verified') {
-                    $order->forceFill(['payment_status' => 'verified'])->save();
-                }
+            $order = $payment->order;
+            if ($order && $order->payment_status !== $newStatus) {
+                $order->forceFill(['payment_status' => $newStatus])->save();
             }
 
             $this->audit->record(

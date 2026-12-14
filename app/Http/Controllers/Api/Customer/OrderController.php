@@ -21,7 +21,7 @@ class OrderController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $paginator = $this->orders->paginateByUser($request->user()->id, (int) $request->input('per_page', 20));
+        $paginator = $this->orders->paginateByUser($request->user()->id, $this->perPage($request, 20));
 
         return OrderResource::collection($paginator)->response();
     }

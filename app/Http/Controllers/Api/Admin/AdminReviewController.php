@@ -19,7 +19,7 @@ class AdminReviewController extends Controller
     public function index(Request $request): JsonResponse
     {
         return ReviewResource::collection(
-            $this->reviews->paginateAdmin($request->input('status'), (int) $request->input('per_page', 20))
+            $this->reviews->paginateAdmin($request->input('status'), $this->perPage($request, 20))
         )->response();
     }
 

@@ -94,31 +94,39 @@ class ProductService
             throw new DomainException('Discount percent must be between 0 and 100.');
         }
 
-        $updated = 0;
-        foreach (array_unique($productIds) as $id) {
-            $product = $this->products->find((int) $id);
-            if (! $product) {
-                continue; // منتج محذوف/غير موجود — نتخطاه (لا نكسر دفعة كاملة)
-            }
-
-            $this->applyDiscountToProduct($product, $percent);
-            $updated++;
+        $ids = array_values(array_unique(array_map('intval', $productIds)));
+        if ($ids === []) {
+            return 0;
         }
 
-        return $updated;
+        return DB::transaction(function () use ($ids, $percent) {
+            $products = Product::whereIn('id', $ids)->get();
+            $updated = 0;
+
+            foreach ($products as $product) {
+                $this->applyDiscountToProduct($product, $percent);
+                $updated++;
+            }
+
+            return $updated;
+        });
     }
 
     /** إزالة الخصم عن منتجات مختارة (استعادة السعر الأصلي وتصفير حقول الخصم). */
     public function removeDiscount(array $productIds): int
     {
-        $updated = 0;
-        foreach (array_unique($productIds) as $id) {
-            $product = $this->products->find((int) $id);
-            if (! $product || $product->discount_percent === null) {
-                continue;
-            }
+        $ids = array_values(array_unique(array_map('intval', $productIds)));
+        if ($ids === []) {
+            return 0;
+        }
 
-            DB::transaction(function () use ($product) {
+        return DB::transaction(function () use ($ids) {
+            $products = Product::whereIn('id', $ids)
+                ->whereNotNull('discount_percent')
+                ->get();
+
+            $updated = 0;
+            foreach ($products as $product) {
                 $before = $this->auditable($product);
 
                 $product->forceFill([
@@ -128,12 +136,11 @@ class ProductService
                 ])->save();
 
                 $this->audit->record('product.price_updated', 'product', $product->id, $before, $this->auditable($product), null, 'admin');
-            });
+                $updated++;
+            }
 
-            $updated++;
-        }
-
-        return $updated;
+            return $updated;
+        });
     }
 
     /** تعديل المخزون يدويًا (أدمن) — أداة DB وليست منطق Checkout. */
@@ -191,7 +198,7 @@ class ProductService
     }
 
     /** صفحة المتجر بالـslug مع العلاقات (بما فيها soft-deleted: not found). */
-    public function show(string $slug, array $relations = ['category', 'images', 'scents', 'collections', 'reviews']): ?Product
+    public function show(string $slug, array $relations = ['category', 'images', 'scents', 'collections']): ?Product
     {
         return $this->products->findBySlugWithRelations($slug, $relations);
     }

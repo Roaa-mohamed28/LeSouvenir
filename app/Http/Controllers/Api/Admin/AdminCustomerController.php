@@ -18,7 +18,7 @@ class AdminCustomerController extends Controller
     public function index(Request $request): JsonResponse
     {
         return UserResource::collection(
-            $this->customers->paginate($request->input('search'), (int) $request->input('per_page', 20))
+            $this->customers->paginate($request->input('search'), $this->perPage($request, 20))
         )->response();
     }
 
@@ -38,7 +38,7 @@ class AdminCustomerController extends Controller
         abort_unless($customer && ! $customer->isAdmin(), 404, 'Customer not found.');
 
         return OrderResource::collection(
-            $this->customers->orders($customerId, (int) $request->input('per_page', 20))
+            $this->customers->orders($customerId, $this->perPage($request, 20))
         )->response();
     }
 }

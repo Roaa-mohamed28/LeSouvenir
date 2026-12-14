@@ -64,12 +64,18 @@ class StoreSettingsService
     ) {
     }
 
-    /** كل الإعدادات مدموجة مع الافتراضيات (مثل normalizeSettings). */
+    /** كل الإعدادات مدموجة مع الافتراضيات (مثل normalizeSettings) — استعلام واحد. */
     public function all(): array
     {
+        $rows = Setting::whereIn('key', self::ALLOWED_KEYS)->get()->keyBy('key');
+
         $result = [];
         foreach (self::ALLOWED_KEYS as $key) {
-            $result[$key] = $this->get($key);
+            $setting = $rows->get($key);
+            $base = self::DEFAULT_SETTINGS[$key] ?? [];
+            $result[$key] = ($setting !== null && is_array($setting->value))
+                ? array_replace_recursive($base, $setting->value)
+                : ($setting?->value ?? $base);
         }
 
         return $result;

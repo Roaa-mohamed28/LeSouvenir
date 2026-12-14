@@ -30,7 +30,7 @@ class AdminProductController extends Controller
         ]);
 
         return ProductResource::collection(
-            $this->products->paginateAdmin($filters, (int) $request->input('per_page', 20))
+            $this->products->paginateAdmin($filters, $this->perPage($request, 20))
         )->response();
     }
 
