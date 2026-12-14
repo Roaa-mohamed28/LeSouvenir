@@ -22,7 +22,18 @@ class SeoController extends Controller
     /**
      * عرض تطبيق React مع محتوى HTML دلالي + JSON-LD + Link headers للزواحف والذكاء الاصطناعي.
      */
-    public function spa(Request $request, int $status = 200): Response
+    public function spa(Request $request): Response
+    {
+        return $this->renderSpa($request, 200);
+    }
+
+    /** مسارات غير موجودة: ترجع HTTP 404 حقيقي مع واجهة NotFound في React. */
+    public function notFound(Request $request): Response
+    {
+        return $this->renderSpa($request, 404);
+    }
+
+    private function renderSpa(Request $request, int $status = 200): Response
     {
         $data = $this->loadSeoData();
 
@@ -51,12 +62,6 @@ class SeoController extends Controller
         $response->headers->set('Vary', 'Accept');
 
         return $response;
-    }
-
-    /** مسارات غير موجودة: ترجع HTTP 404 حقيقي مع واجهة NotFound في React. */
-    public function notFound(Request $request): Response
-    {
-        return $this->spa($request, 404);
     }
 
     /** robots.txt ديناميكي مع Content-Signal ورابط Sitemap. */
